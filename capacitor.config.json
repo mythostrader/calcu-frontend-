@@ -1,0 +1,14 @@
+{
+  "appId": "com.nationalsteel.windowcalculator",
+  "appName": "National Steel Windows",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "ios": {
+    "contentInset": "always",
+    "allowsLinkPreview": false,
+    "scrollEnabled": true
+  }
+}
