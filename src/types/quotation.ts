@@ -3,7 +3,8 @@ export type ProductCategory =
   | 'kitchen_window'  // Kitchen Window (KW1, KW2, KW3...)
   | 'french_window'   // French Window (FW1, FW2, FW3...)
   | 'ventilator'      // Ventilators (V1, V2, VF)
-  | 'door_frame';     // Door Frames (D1, DS, MD)
+  | 'door_frame'      // Door Frames (D1, DS, MD)
+  | 'custom';         // Custom Mode (Independent Custom Items)
 
 export type ShutterType = 'with_shutter' | 'without_shutter';
 
@@ -15,6 +16,10 @@ export interface BoxPartitionItem {
 
 export interface CustomAccessoryRates {
   boxPartitionRatePerCm?: number;
+  splitPartitionRatePerCm?: number;
+  louverDesignRatePerCm?: number;
+  checkDesignRatePerCm?: number;
+  simpleDesignRatePerCm?: number;
   splitPartitionRate?: number;
   louverDesignRate?: number;
   checkDesignRate?: number;
@@ -26,9 +31,13 @@ export interface AccessoriesSelection {
   boxPartitionCm?: number;
   boxPartitions?: BoxPartitionItem[];
   splitPartition: number;
+  splitPartitions?: BoxPartitionItem[];
   louverDesign: number;
+  louverDesigns?: BoxPartitionItem[];
   checkDesign: number;
+  checkDesigns?: BoxPartitionItem[];
   simpleDesign: number;
+  simpleDesigns?: BoxPartitionItem[];
   customRates?: CustomAccessoryRates;
 }
 
@@ -79,7 +88,33 @@ export interface FertechPoliConfig {
   shutterCount: number; // default = panelCount
 }
 
-export type GrillBarOptionKey = 'rod12mm' | 'rod16mm' | 'rod20mm' | 'ss304RoundTube';
+export type GrillBarCategoryKey =
+  | 'squareRod'
+  | 'roundRod'
+  | 'squarePipe'
+  | 'roundPipe'
+  | 'ss304SquarePipe'
+  | 'ss304RoundPipe';
+
+export type GrillBarOptionKey =
+  | 'rod12mm'
+  | 'rod16mm'
+  | 'rod20mm'
+  | 'ss304RoundTube'
+  | 'squareRod12mm'
+  | 'squareRod16mm'
+  | 'squareRod20mm'
+  | 'roundRod12mm'
+  | 'roundRod16mm'
+  | 'roundRod20mm'
+  | 'squarePipe16mm'
+  | 'squarePipe20mm'
+  | 'roundPipe16mm'
+  | 'roundPipe20mm'
+  | 'ss304SquarePipe16mm'
+  | 'ss304SquarePipe20mm'
+  | 'ss304RoundPipe16mm'
+  | 'ss304RoundPipe20mm';
 
 export interface GrillBarOptionSelection {
   enabled: boolean;

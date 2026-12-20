@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   ClipboardCheck,
   Search,
-  Copy,
   Trash2,
   Plus,
   Filter,
@@ -13,7 +12,8 @@ import {
   FileSpreadsheet,
 } from 'lucide-react';
 import { usePriceMaster } from '../context/PriceMasterContext';
-import type { SavedSaleOrderRecord } from '../types/priceMaster';
+import { computeOrderBasePrice, getActiveUser, loadErpState, saveErpState } from '../lib/erpStore';
+import type { SavedSaleOrderRecord, SaleOrderPaymentEntry } from '../types/priceMaster';
 
 interface SavedSaleOrdersTabProps {
   activeSaleOrderId: string | null;
@@ -34,11 +34,20 @@ export const SavedSaleOrdersTab: React.FC<SavedSaleOrdersTabProps> = ({
   onCreateNewSaleOrder,
   onConvertToTaxInvoice,
 }) => {
-  const { savedSaleOrders, deleteSaleOrderFromDb, dbInfo } = usePriceMaster();
+  const activeUser = getActiveUser(loadErpState());
+  const isAdmin = activeUser.role === 'Admin';
+  const { savedSaleOrders, saveSaleOrderToDb, deleteSaleOrderFromDb, dbInfo } = usePriceMaster();
   const [searchQuery, setSearchQuery] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'paid'>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'amount_desc' | 'balance_desc' | 'client_asc'>('newest');
+  const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
+  const [deliveryPayForm, setDeliveryPayForm] = useState({
+    amount: '',
+    date: new Date().toISOString().slice(0, 10),
+    paymentType: 'Cash',
+    note: 'Delivery / Final Payment',
+  });
 
   const uniquePaymentTypes = useMemo(() => {
     const set = new Set<string>();
@@ -308,17 +317,13 @@ export const SavedSaleOrdersTab: React.FC<SavedSaleOrdersTabProps> = ({
           {filteredOrders.map((ord) => {
             const isOpen = activeSaleOrderId === ord.id;
             const isPaid = (Number(ord.balanceDue) || 0) <= 0;
-            const validItems = (ord.items || []).filter(
-              (it) => (it.name || '').trim() || (Number(it.price) || 0) > 0
-            );
             return (
               <article
                 key={ord.id}
-                className={`bg-white text-[#172b4d] rounded-[17px] p-6 transition-all flex flex-col justify-between ${
-                  isOpen
-                    ? 'border-2 border-[#1769e8]'
-                    : 'border border-[#dce6f3] hover:border-[#a9c9f7]'
-                }`}
+                className={`bg-white text-[#172b4d] rounded-[17px] p-6 transition-all flex flex-col justify-between ${isOpen
+                  ? 'border-2 border-[#1769e8]'
+                  : 'border border-[#dce6f3] hover:border-[#a9c9f7]'
+                  }`}
                 style={{ boxShadow: '0 4px 14px rgba(30,60,100,.07)' }}
               >
                 <div>
@@ -350,50 +355,339 @@ export const SavedSaleOrdersTab: React.FC<SavedSaleOrdersTabProps> = ({
                   )}
 
                   {/* Status Pill */}
-                  <div className="mt-4 mb-2 flex items-center gap-2">
+                  <div className="mt-4 mb-2 flex flex-wrap items-center gap-2">
                     <span
-                      className={`inline-block px-3 py-1.5 rounded-[8px] text-xs font-extrabold ${
-                        isPaid
-                          ? 'bg-[#e8f7ef] text-[#078c59]'
-                          : 'bg-[#fff7e6] text-[#ca8b00]'
-                      }`}
+                      className={`inline-block px-3 py-1.5 rounded-[8px] text-xs font-extrabold ${isPaid
+                        ? 'bg-[#e8f7ef] text-[#078c59]'
+                        : 'bg-[#fff7e6] text-[#ca8b00]'
+                        }`}
                     >
                       {isPaid ? '✓ Paid' : 'Pending'}
                     </span>
+                    <span className="px-2.5 py-1.5 rounded-[8px] text-[11px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono">
+                      {(Number(ord.grandTotal) > 0
+                        ? Math.min(100, ((Number(ord.advancePaid) || 0) / Number(ord.grandTotal)) * 100)
+                        : 0
+                      ).toFixed(1)}% Paid
+                    </span>
+                    {(() => {
+                      const grandTotal = Number(ord.grandTotal) || 0;
+                      const baseTotal = computeOrderBasePrice(ord);
+                      const marginPct =
+                        grandTotal > 0 ? ((grandTotal - baseTotal) / grandTotal) * 100 : 0;
+                      return (
+                        <span
+                          className={`px-2.5 py-1.5 rounded-[8px] text-[11px] font-extrabold border font-mono ${
+                            marginPct >= 0
+                              ? 'bg-teal-50 text-teal-700 border-teal-200'
+                              : 'bg-rose-50 text-rose-700 border-rose-200'
+                          }`}
+                          title={`Base Cost: ₹${fmtINR(baseTotal)} · Margin: ₹${fmtINR(grandTotal - baseTotal)}`}
+                        >
+                          {marginPct.toFixed(1)}% Margin
+                        </span>
+                      );
+                    })()}
                     {isOpen && (
                       <span className="px-2.5 py-1.5 rounded-[8px] text-[11px] font-extrabold bg-[#eaf2ff] text-[#1769e8]">
                         OPEN
                       </span>
                     )}
-                  </div>
-
-                  {/* Product Tags */}
-                  {validItems.length > 0 && (
-                    <div className="flex gap-1.5 flex-wrap my-3">
-                      {validItems.slice(0, 3).map((item, idx) => (
-                        <span
-                          key={item.id || idx}
-                          className="bg-[#f0f5fd] border border-[#dce7f5] text-[#314967] px-2.5 py-1.5 rounded-[7px] text-[11px] font-semibold truncate max-w-[210px]"
-                        >
-                          {item.name || 'Item'} ({item.qty})
-                        </span>
-                      ))}
-                      {validItems.length > 3 && (
-                        <span className="bg-[#f0f5fd] border border-[#dce7f5] text-[#314967] px-2.5 py-1.5 rounded-[7px] text-[11px] font-semibold">
-                          +{validItems.length - 3} more
+                    {Number(ord.advancePaid) > 0 &&
+                      (ord.advanceVerificationStatus === 'pending' ||
+                        (ord.paymentHistory || []).some((p) => p.verificationStatus === 'pending')) && (
+                        <span className="px-2.5 py-1.5 rounded-[8px] text-[11px] font-extrabold bg-amber-100 text-amber-800 border border-amber-200">
+                          ⏳ Advance Pending Verification
                         </span>
                       )}
+                    {Number(ord.advancePaid) > 0 &&
+                      ord.advanceVerificationStatus === 'verified' &&
+                      !(ord.paymentHistory || []).some((p) => p.verificationStatus === 'pending') && (
+                        <span className="px-2.5 py-1.5 rounded-[8px] text-[11px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          ✓ Advance Verified
+                        </span>
+                      )}
+                    {ord.advanceVerificationStatus === 'rejected' && (
+                      <span className="px-2.5 py-1.5 rounded-[8px] text-[11px] font-extrabold bg-rose-50 text-rose-700 border border-rose-200">
+                        ✕ Advance Not Received
+                      </span>
+                    )}
+                  </div>
+
+                  {isAdmin &&
+                    Number(ord.advancePaid) > 0 &&
+                    (ord.advanceVerificationStatus === 'pending' ||
+                      (ord.paymentHistory || []).some((p) => p.verificationStatus === 'pending')) && (
+                      <div className="my-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-amber-900">
+                          Verify Advance ₹{fmtINR(ord.advancePaid)} received?
+                        </span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              saveSaleOrderToDb({
+                                ...ord,
+                                advanceVerificationStatus: 'verified',
+                                advanceVerifiedBy: activeUser.name,
+                                advanceVerifiedAt: new Date().toISOString(),
+                                paymentHistory: (ord.paymentHistory || []).map((p) =>
+                                  p.verificationStatus === 'pending'
+                                    ? {
+                                      ...p,
+                                      verificationStatus: 'verified' as const,
+                                      verifiedBy: activeUser.name,
+                                      verifiedAt: new Date().toISOString(),
+                                    }
+                                    : p
+                                ),
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-[#078c59] hover:bg-[#056f46] text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            ✓ Got It (Verify)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              saveSaleOrderToDb({
+                                ...ord,
+                                advancePaid: 0,
+                                balanceDue: ord.grandTotal,
+                                advanceVerificationStatus: 'rejected',
+                                advanceVerifiedBy: activeUser.name,
+                                advanceVerifiedAt: new Date().toISOString(),
+                                paymentHistory: (ord.paymentHistory || []).map((p) =>
+                                  p.verificationStatus === 'pending'
+                                    ? {
+                                      ...p,
+                                      verificationStatus: 'rejected' as const,
+                                      verifiedBy: activeUser.name,
+                                      verifiedAt: new Date().toISOString(),
+                                    }
+                                    : p
+                                ),
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            ✕ Not Received
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                  {/* Payment Stages History (Advance -> Delivery / Final) */}
+                  {((ord.paymentHistory && ord.paymentHistory.length > 0) || Number(ord.advancePaid) > 0) && (
+                    <div className="my-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                        Payment Stages
+                      </div>
+                      {(ord.paymentHistory && ord.paymentHistory.length > 0
+                        ? ord.paymentHistory
+                        : [
+                          {
+                            id: 'init',
+                            stage: 'Advance' as const,
+                            amount: Number(ord.advancePaid),
+                            date: ord.orderDate,
+                            paymentType: ord.paymentType || 'Cash',
+                            enteredBy: ord.advanceReportedBy || ord.owner_name || 'Staff',
+                            verificationStatus: ord.advanceVerificationStatus || ('verified' as const),
+                            verifiedBy: ord.advanceVerifiedBy,
+                          },
+                        ]
+                      ).map((p) => (
+                        <div key={p.id} className="flex items-center justify-between text-[11px] gap-2">
+                          <span className="text-slate-700 font-semibold truncate">
+                            {p.stage} ({p.date} · {p.paymentType})
+                          </span>
+                          <span className="font-mono font-bold text-emerald-700 shrink-0">
+                            ₹{fmtINR(p.amount)}{' '}
+                            <span
+                              className={
+                                p.verificationStatus === 'pending'
+                                  ? 'text-amber-600'
+                                  : p.verificationStatus === 'rejected'
+                                    ? 'text-rose-600'
+                                    : 'text-emerald-600'
+                              }
+                            >
+                              ({p.verificationStatus})
+                            </span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Quick Record Delivery / Balance Payment */}
+                  {payingOrderId === ord.id && (
+                    <div className="my-2 p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2">
+                      <div className="text-[11px] font-extrabold text-blue-900">
+                        Record Delivery / Balance Payment (Bal: ₹{fmtINR(ord.balanceDue)})
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={Math.max(0, Number(ord.balanceDue) || 0)}
+                          step="any"
+                          placeholder="Amount (₹)"
+                          value={deliveryPayForm.amount}
+                          onChange={(e) => setDeliveryPayForm((f) => ({ ...f, amount: e.target.value }))}
+                          className="px-2.5 py-1.5 rounded-lg border border-blue-200 bg-white text-xs font-mono font-bold"
+                        />
+                        <input
+                          type="date"
+                          value={deliveryPayForm.date}
+                          onChange={(e) => setDeliveryPayForm((f) => ({ ...f, date: e.target.value }))}
+                          className="px-2.5 py-1.5 rounded-lg border border-blue-200 bg-white text-xs"
+                        />
+                        <select
+                          value={deliveryPayForm.paymentType}
+                          onChange={(e) => setDeliveryPayForm((f) => ({ ...f, paymentType: e.target.value }))}
+                          className="px-2.5 py-1.5 rounded-lg border border-blue-200 bg-white text-xs"
+                        >
+                          <option value="Cash">Cash</option>
+                          <option value="UPI">UPI</option>
+                          <option value="Bank">Bank Transfer</option>
+                          <option value="Cheque">Cheque</option>
+                        </select>
+                        <input
+                          placeholder="Note (e.g. At delivery)"
+                          value={deliveryPayForm.note}
+                          onChange={(e) => setDeliveryPayForm((f) => ({ ...f, note: e.target.value }))}
+                          className="px-2.5 py-1.5 rounded-lg border border-blue-200 bg-white text-xs"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setPayingOrderId(null)}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-600 text-[11px] font-bold"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const maxReceivable = Math.max(0, Number(ord.balanceDue) || 0);
+                            const amt = Math.max(0, Number(deliveryPayForm.amount) || 0);
+                            if (amt <= 0) return;
+                            if (maxReceivable <= 0) {
+                              window.alert('This order is already 100% paid. Further payment is not allowed.');
+                              setPayingOrderId(null);
+                              return;
+                            }
+                            if (amt > maxReceivable + 0.01) {
+                              window.alert(
+                                `Maximum receivable amount is ₹${fmtINR(maxReceivable)}. Over-payment above order total is not allowed.`
+                              );
+                              return;
+                            }
+                            const newAdvance = Math.min(
+                              Number(ord.grandTotal) || 0,
+                              Number((Number(ord.advancePaid || 0) + amt).toFixed(2))
+                            );
+                            const newBalance = Math.max(0, Number((ord.grandTotal - newAdvance).toFixed(2)));
+                            const nowIso = new Date().toISOString();
+                            const existingHistory: SaleOrderPaymentEntry[] =
+                              ord.paymentHistory && ord.paymentHistory.length > 0
+                                ? ord.paymentHistory
+                                : Number(ord.advancePaid) > 0
+                                  ? [
+                                    {
+                                      id: `pay_init_${ord.id}`,
+                                      stage: 'Advance',
+                                      amount: Number(ord.advancePaid),
+                                      date: ord.orderDate,
+                                      paymentType: ord.paymentType || 'Cash',
+                                      enteredBy: ord.advanceReportedBy || ord.owner_name || 'Staff',
+                                      verificationStatus: ord.advanceVerificationStatus || 'verified',
+                                      verifiedBy: ord.advanceVerifiedBy,
+                                      verifiedAt: ord.advanceVerifiedAt,
+                                    },
+                                  ]
+                                  : [];
+                            const newEntry: SaleOrderPaymentEntry = {
+                              id: `pay_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                              stage: newBalance <= 0 ? 'Delivery / Final' : 'Installment',
+                              amount: amt,
+                              date: deliveryPayForm.date || nowIso.slice(0, 10),
+                              paymentType: deliveryPayForm.paymentType || 'Cash',
+                              note: deliveryPayForm.note.trim() || undefined,
+                              enteredBy: activeUser.name,
+                              verificationStatus: isAdmin ? 'verified' : 'pending',
+                              verifiedBy: isAdmin ? activeUser.name : undefined,
+                              verifiedAt: isAdmin ? nowIso : undefined,
+                            };
+                            saveSaleOrderToDb({
+                              ...ord,
+                              advancePaid: newAdvance,
+                              balanceDue: newBalance,
+                              advanceVerificationStatus: isAdmin ? 'verified' : 'pending',
+                              advanceVerifiedBy: isAdmin ? activeUser.name : undefined,
+                              advanceVerifiedAt: isAdmin ? nowIso : undefined,
+                              advanceReportedBy: isAdmin ? ord.advanceReportedBy : activeUser.name,
+                              paymentHistory: [...existingHistory, newEntry],
+                            });
+                            if (!isAdmin) {
+                              const st = loadErpState();
+                              saveErpState({
+                                ...st,
+                                notifications: [
+                                  {
+                                    id: `notif_so_del_${Date.now()}`,
+                                    firmId: st.activeFirmId,
+                                    recipientUserId: 'ADMIN_ALL',
+                                    title: `Delivery Payment Verification: ${ord.orderNo}`,
+                                    message: `${activeUser.name} recorded ₹${fmtINR(amt)} (${newEntry.stage}) for ${ord.client}.`,
+                                    kind: 'warning' as const,
+                                    read: false,
+                                    createdAt: nowIso,
+                                  },
+                                  ...(st.notifications || []),
+                                ].slice(0, 100),
+                              });
+                            }
+                            setPayingOrderId(null);
+                          }}
+                          className="px-3 py-1 rounded-lg bg-[#1769e8] text-white text-[11px] font-bold"
+                        >
+                          Save Payment
+                        </button>
+                      </div>
                     </div>
                   )}
 
                   {/* Date & Ref Info */}
-                  <div className="flex flex-wrap items-center gap-1.5 text-[#718198] text-xs my-4">
-                    {ord.sourceEstNo && (
-                      <span className="text-[#1769e8] font-bold">Ref: {ord.sourceEstNo} ·</span>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[#718198] text-xs my-4">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {ord.sourceEstNo && (
+                        <span className="text-[#1769e8] font-bold">Ref: {ord.sourceEstNo} ·</span>
+                      )}
+                      <span>Order: {ord.orderDate}</span>
+                      <span>·</span>
+                      <span>Due: {ord.dueDate}</span>
+                    </div>
+                    {isOpen && Number(ord.balanceDue) > 0.01 && payingOrderId !== ord.id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPayingOrderId(ord.id);
+                          setDeliveryPayForm({
+                            amount: String(ord.balanceDue),
+                            date: new Date().toISOString().slice(0, 10),
+                            paymentType: ord.paymentType || 'Cash',
+                            note: 'Delivery / Final Payment',
+                          });
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#1769e8] font-bold text-[11px] border border-blue-200 cursor-pointer"
+                      >
+                        + Delivery Payment
+                      </button>
                     )}
-                    <span>Order: {ord.orderDate}</span>
-                    <span>·</span>
-                    <span>Due: {ord.dueDate}</span>
                   </div>
                 </div>
 
@@ -420,27 +714,24 @@ export const SavedSaleOrdersTab: React.FC<SavedSaleOrdersTabProps> = ({
                         <span>Tax Invoice</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => onOpenSaleOrder(ord, true)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-[10px] py-2.5 px-3 font-bold text-xs bg-[#f0f4fa] hover:bg-[#e2eaf6] text-[#172b4d] border border-[#dce6f3] cursor-pointer transition-colors"
-                      title="Clone into a new Sale Order No."
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                      <span>Copy</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (window.confirm(`Delete Sale Order "${ord.orderNo} ${ord.client}"?`)) {
-                          deleteSaleOrderFromDb(ord.id);
-                        }
-                      }}
-                      className="inline-flex items-center justify-center rounded-[10px] py-2.5 px-3.5 bg-[#fff0f1] hover:bg-rose-100 text-[#dc3545] border border-[#ffd5da] cursor-pointer transition-colors"
-                      title="Delete Sale Order"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    {(isAdmin ||
+                      !(
+                        ord.advanceVerificationStatus === 'verified' ||
+                        (ord.paymentHistory || []).some((p) => p.verificationStatus === 'verified')
+                      )) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Delete Sale Order "${ord.orderNo} ${ord.client}"?`)) {
+                            deleteSaleOrderFromDb(ord.id);
+                          }
+                        }}
+                        className="inline-flex items-center justify-center rounded-[10px] py-2.5 px-3.5 bg-[#fff0f1] hover:bg-rose-100 text-[#dc3545] border border-[#ffd5da] cursor-pointer transition-colors"
+                        title="Delete Sale Order"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </article>

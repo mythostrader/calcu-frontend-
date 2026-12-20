@@ -15,21 +15,110 @@ import type {
   CalculationBreakdown,
   AccessoryBreakdownItem,
   ShutterType,
+  GrillBarCategoryKey,
   GrillBarOptionKey,
+  GrillBarOptionSelection,
   GrillBarOptionCalculated,
 } from '../types/quotation';
+import type { FixedPriceMasterState } from '../types/priceMaster';
 
-export const EXTRA_GRILL_BAR_META: Array<{
+export type GrillBarPriceMasterKey =
+  | 'rod12mmRate'
+  | 'rod16mmRate'
+  | 'rod20mmRate'
+  | 'ss304Rate'
+  | 'ss304RoundTubeRate';
+
+export interface GrillBarOptionMeta {
   key: GrillBarOptionKey;
   label: string;
-  priceMasterKey: 'rod12mmRate' | 'rod16mmRate' | 'rod20mmRate' | 'ss304RoundTubeRate';
+  sizeLabel?: string;
+  priceMasterKey: GrillBarPriceMasterKey;
   defaultRate: number;
+}
+
+export const GRILL_BAR_CATEGORIES: Array<{
+  id: GrillBarCategoryKey;
+  title: string;
+  items: Array<GrillBarOptionMeta & { sizeLabel: string }>;
 }> = [
+  {
+    id: 'squareRod',
+    title: '1. SQUARE ROD',
+    items: [
+      { key: 'squareRod12mm', sizeLabel: '12 MM', label: '12mm Square Rod', priceMasterKey: 'rod12mmRate', defaultRate: 150 },
+      { key: 'squareRod16mm', sizeLabel: '16 MM', label: '16mm Square Rod', priceMasterKey: 'rod16mmRate', defaultRate: 150 },
+      { key: 'squareRod20mm', sizeLabel: '20 MM', label: '20mm Square Rod', priceMasterKey: 'rod20mmRate', defaultRate: 150 },
+    ],
+  },
+  {
+    id: 'roundRod',
+    title: '2. ROUND ROD',
+    items: [
+      { key: 'roundRod12mm', sizeLabel: '12 MM', label: '12mm Round Rod', priceMasterKey: 'rod12mmRate', defaultRate: 150 },
+      { key: 'roundRod16mm', sizeLabel: '16 MM', label: '16mm Round Rod', priceMasterKey: 'rod16mmRate', defaultRate: 150 },
+      { key: 'roundRod20mm', sizeLabel: '20 MM', label: '20mm Round Rod', priceMasterKey: 'rod20mmRate', defaultRate: 150 },
+    ],
+  },
+  {
+    id: 'squarePipe',
+    title: '3. SQUARE PIPE',
+    items: [
+      { key: 'squarePipe16mm', sizeLabel: '16 MM', label: '16mm Square Pipe', priceMasterKey: 'ss304Rate', defaultRate: 150 },
+      { key: 'squarePipe20mm', sizeLabel: '20 MM', label: '20mm Square Pipe', priceMasterKey: 'ss304Rate', defaultRate: 150 },
+    ],
+  },
+  {
+    id: 'roundPipe',
+    title: '4. ROUND PIPE',
+    items: [
+      { key: 'roundPipe16mm', sizeLabel: '16 MM', label: '16mm Round Pipe', priceMasterKey: 'ss304RoundTubeRate', defaultRate: 150 },
+      { key: 'roundPipe20mm', sizeLabel: '20 MM', label: '20mm Round Pipe', priceMasterKey: 'ss304RoundTubeRate', defaultRate: 150 },
+    ],
+  },
+  {
+    id: 'ss304SquarePipe',
+    title: '5. SS 304 SQUARE PIPE',
+    items: [
+      { key: 'ss304SquarePipe16mm', sizeLabel: '16 MM', label: '16mm SS304 Square Pipe', priceMasterKey: 'ss304Rate', defaultRate: 150 },
+      { key: 'ss304SquarePipe20mm', sizeLabel: '20 MM', label: '20mm SS304 Square Pipe', priceMasterKey: 'ss304Rate', defaultRate: 150 },
+    ],
+  },
+  {
+    id: 'ss304RoundPipe',
+    title: '6. SS 304 ROUND PIPE',
+    items: [
+      { key: 'ss304RoundPipe16mm', sizeLabel: '16 MM', label: '16mm SS304 Round Pipe', priceMasterKey: 'ss304RoundTubeRate', defaultRate: 150 },
+      { key: 'ss304RoundPipe20mm', sizeLabel: '20 MM', label: '20mm SS304 Round Pipe', priceMasterKey: 'ss304RoundTubeRate', defaultRate: 150 },
+    ],
+  },
+];
+
+export const LEGACY_EXTRA_GRILL_BAR_META: GrillBarOptionMeta[] = [
   { key: 'rod12mm', label: '12mm Rod', priceMasterKey: 'rod12mmRate', defaultRate: 150 },
   { key: 'rod16mm', label: '16mm Rod', priceMasterKey: 'rod16mmRate', defaultRate: 150 },
   { key: 'rod20mm', label: '20mm Rod', priceMasterKey: 'rod20mmRate', defaultRate: 150 },
   { key: 'ss304RoundTube', label: 'SS304 Round Tube', priceMasterKey: 'ss304RoundTubeRate', defaultRate: 150 },
 ];
+
+export const EXTRA_GRILL_BAR_META: GrillBarOptionMeta[] = [
+  ...LEGACY_EXTRA_GRILL_BAR_META,
+  ...GRILL_BAR_CATEGORIES.flatMap((c) => c.items),
+];
+
+export function buildDefaultExtraGrillOptions(
+  rates?: Partial<FixedPriceMasterState>,
+  zeroRate = false
+): Record<GrillBarOptionKey, GrillBarOptionSelection> {
+  const result = {} as Record<GrillBarOptionKey, GrillBarOptionSelection>;
+  for (const meta of EXTRA_GRILL_BAR_META) {
+    result[meta.key] = {
+      enabled: false,
+      rate: zeroRate ? 0 : (rates?.[meta.priceMasterKey] ?? meta.defaultRate),
+    };
+  }
+  return result;
+}
 
 /**
  * Shared formula for SS304 Square Tube, 12mm Rod, 16mm Rod, 20mm Rod & SS304 Round Tube:
@@ -735,62 +824,102 @@ export function calculateItemPrice(input: ItemConfigInput): CalculationBreakdown
   const customRates = accessories.customRates;
   const boxRatePerCm = customRates?.boxPartitionRatePerCm ?? 12;
 
-  // Process Box Partitions (Supports multiple custom lengths e.g. 80cm x 1, 50cm x 1)
-  if (accessories.boxPartitions && accessories.boxPartitions.length > 0) {
-    for (const bp of accessories.boxPartitions) {
-      if (bp.qty > 0 && bp.lengthCm > 0) {
-        const unitPrice = bp.lengthCm * boxRatePerCm;
-        const itemTotal = bp.qty * unitPrice;
+  const processLengthPartitionAccessory = (
+    entries: Array<{ id?: string; lengthCm: number; qty: number }> | undefined,
+    ratePerCm: number,
+    label: string,
+    idPrefix: string,
+    fallbackQty: number,
+    fallbackFlatUnitPrice: number,
+    useBoxCmFallback = false
+  ) => {
+    if (entries && entries.length > 0) {
+      for (const bp of entries) {
+        if (bp.qty > 0 && bp.lengthCm > 0) {
+          const unitPrice = bp.lengthCm * ratePerCm;
+          const itemTotal = bp.qty * unitPrice;
+          accessoriesTotal += itemTotal;
+          accessoriesList.push({
+            id: bp.id || `${idPrefix}_${bp.lengthCm}cm`,
+            name: `${label} (${bp.lengthCm}cm @ ₹${ratePerCm}/cm)`,
+            qty: bp.qty,
+            unitPrice,
+            total: itemTotal,
+          });
+        }
+      }
+      return;
+    }
 
+    if (fallbackQty > 0) {
+      if (useBoxCmFallback) {
+        const cmLength = accessories.boxPartitionCm || 50;
+        const unitPrice = cmLength * ratePerCm;
+        const itemTotal = fallbackQty * unitPrice;
         accessoriesTotal += itemTotal;
         accessoriesList.push({
-          id: bp.id || `boxPartition_${bp.lengthCm}cm`,
-          name: `Box Partition (${bp.lengthCm}cm @ ₹${boxRatePerCm}/cm)`,
-          qty: bp.qty,
+          id: idPrefix,
+          name: `${label} (${cmLength}cm @ ₹${ratePerCm}/cm)`,
+          qty: fallbackQty,
           unitPrice,
+          total: itemTotal,
+        });
+      } else {
+        const itemTotal = fallbackQty * fallbackFlatUnitPrice;
+        accessoriesTotal += itemTotal;
+        accessoriesList.push({
+          id: idPrefix,
+          name: label,
+          qty: fallbackQty,
+          unitPrice: fallbackFlatUnitPrice,
           total: itemTotal,
         });
       }
     }
-  } else if (accessories.boxPartition > 0) {
-    const qty = accessories.boxPartition;
-    const cmLength = accessories.boxPartitionCm || 50;
-    const unitPrice = cmLength * boxRatePerCm;
-    const itemTotal = qty * unitPrice;
+  };
 
-    accessoriesTotal += itemTotal;
-    accessoriesList.push({
-      id: 'boxPartition',
-      name: `Box Partition (${cmLength}cm @ ₹${boxRatePerCm}/cm)`,
-      qty,
-      unitPrice,
-      total: itemTotal,
-    });
-  }
-
-  // Other standard accessories (Split Partition, Louver, Check, Simple)
-  for (const item of ACCESSORIES_CATALOG) {
-    if (item.id === 'boxPartition') continue; // handled above
-
-    const qty = (accessories as unknown as Record<string, number>)[item.id] || 0;
-    if (qty > 0) {
-      let unitPrice = item.pricePerUnit;
-      if (item.id === 'splitPartition') unitPrice = customRates?.splitPartitionRate ?? priceMaster?.accessories?.splitPartition ?? 400;
-      if (item.id === 'louverDesign') unitPrice = customRates?.louverDesignRate ?? priceMaster?.accessories?.louverDesign ?? 550;
-      if (item.id === 'checkDesign') unitPrice = customRates?.checkDesignRate ?? priceMaster?.accessories?.checkDesign ?? 450;
-      if (item.id === 'simpleDesign') unitPrice = customRates?.simpleDesignRate ?? priceMaster?.accessories?.simpleDesign ?? 200;
-
-      const itemTotal = qty * unitPrice;
-      accessoriesTotal += itemTotal;
-      accessoriesList.push({
-        id: item.id,
-        name: item.name,
-        qty,
-        unitPrice,
-        total: itemTotal,
-      });
-    }
-  }
+  // All 5 partition/design accessories use the exact same Box Partition formula (lengthCm * ratePerCm * qty)
+  processLengthPartitionAccessory(
+    accessories.boxPartitions,
+    boxRatePerCm,
+    'Box Partition',
+    'boxPartition',
+    accessories.boxPartition,
+    0,
+    true
+  );
+  processLengthPartitionAccessory(
+    accessories.splitPartitions,
+    customRates?.splitPartitionRatePerCm ?? boxRatePerCm,
+    'Split Partition',
+    'splitPartition',
+    accessories.splitPartition,
+    customRates?.splitPartitionRate ?? priceMaster?.accessories?.splitPartition ?? 400
+  );
+  processLengthPartitionAccessory(
+    accessories.louverDesigns,
+    customRates?.louverDesignRatePerCm ?? boxRatePerCm,
+    'Louver Design',
+    'louverDesign',
+    accessories.louverDesign,
+    customRates?.louverDesignRate ?? priceMaster?.accessories?.louverDesign ?? 550
+  );
+  processLengthPartitionAccessory(
+    accessories.checkDesigns,
+    customRates?.checkDesignRatePerCm ?? boxRatePerCm,
+    'Check Design',
+    'checkDesign',
+    accessories.checkDesign,
+    customRates?.checkDesignRate ?? priceMaster?.accessories?.checkDesign ?? 450
+  );
+  processLengthPartitionAccessory(
+    accessories.simpleDesigns,
+    customRates?.simpleDesignRatePerCm ?? boxRatePerCm,
+    'Simple Design',
+    'simpleDesign',
+    accessories.simpleDesign,
+    customRates?.simpleDesignRate ?? priceMaster?.accessories?.simpleDesign ?? 200
+  );
 
   // Patta Kambi Cost (Standard Catalog Mode)
   // Formula: Area = (width * height) / 929.0304 sqft; amount = sqft * xValue

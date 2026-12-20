@@ -15,12 +15,22 @@ import {
   Check,
   Database,
   Palette,
+  Sliders,
+  BookmarkCheck,
+  CheckCircle2,
 } from 'lucide-react';
 import { usePriceMaster } from '../context/PriceMasterContext';
+import {
+  STANDARD_CATALOG_PRESETS,
+  computeCatalogRowPricing,
+  quotationItemToNmf01Row,
+} from './Nmf01EstimationTab';
+import { ConfigurationForm } from './ConfigurationForm';
 import type {
   SavedEstimationRecord,
   SavedSaleOrderItem,
   SavedSaleOrderRecord,
+  SaleOrderPaymentEntry,
 } from '../types/priceMaster';
 import {
   loadWhatsAppApiConfig,
@@ -46,7 +56,9 @@ import type {
 import {
   ERP_UPDATE_EVENT,
   getActiveFirmSettings,
+  getActiveUser,
   loadErpState,
+  saveErpState,
 } from '../lib/erpStore';
 import { cleanAccessoryDisplayName, formatAccessoriesNote } from './Nmf01EstimationTab';
 
@@ -61,6 +73,11 @@ export interface SaleOrderDraft {
   dueDate: string;
   paymentType: string;
   advancePaid: number;
+  advanceVerificationStatus?: 'pending' | 'verified' | 'rejected';
+  advanceVerifiedBy?: string;
+  advanceVerifiedAt?: string;
+  advanceReportedBy?: string;
+  paymentHistory?: SaleOrderPaymentEntry[];
   termsTitle: string;
   termsDescription: string;
   discountPct: number;
@@ -73,8 +90,13 @@ export interface SaleOrderDraft {
   items: SavedSaleOrderItem[];
 }
 
-const DEFAULT_SALE_ORDER_TERMS =
-  `QUOTATION Company T&C*\n- We are using 16 gauge (120GSM) TATA GI sheets.\n- 60% advance payment with order confirmation, 40% before dispatch.\n- Delivery within 15 working days from receipt of advance.`;
+const DEFAULT_SALE_ORDER_TERMS = `Material Specification: All fabrication work will be carried out using 16 Gauge (120 GSM) Tata GI Sheets.
+Advance Payment: A 60% advance payment of the total order value is required upon order confirmation, with the balance payable before dispatch.
+Frame Specification: Standard window frames will be fabricated using 4" × 2½" sections unless otherwise specified.
+Glass Beading: 10 mm L-shaped Tata GI (16 Gauge) glass beading will be used for secure and neat glass fitting.
+Hinges: All hinges will be premium quality stainless steel, properly welded at both top and bottom for maximum durability.
+Modifications & Extra Scope: Any additional work, modifications, or deviations from the agreed scope will be charged additionally upon client approval.
+Validity: This quotation is valid for a period of 7 days from the date of issue.`;
 
 const DEFAULT_PAYMENT_TYPES = ['Cash', 'UPI / GPay', 'Bank Transfer', 'Cheque', 'Card'];
 const UNIT_OPTIONS = ['NONE', 'NOS', 'PCS', 'SET', 'SQ.FT', 'MTR'];
@@ -137,7 +159,7 @@ export function createDefaultSaleOrderDraft(existingOrders: SavedSaleOrderRecord
     dueDate: addDaysIso(today, 15),
     paymentType: 'Cash',
     advancePaid: 0,
-    termsTitle: 'Sale Order',
+    termsTitle: 'T01 - Terms & Conditions',
     termsDescription: DEFAULT_SALE_ORDER_TERMS,
     discountPct: 0,
     discountAmt: 0,
@@ -179,7 +201,7 @@ export function estimationRecordToSaleOrderDraft(
 
   const termsText =
     est.termsItems && est.termsItems.length > 0
-      ? `QUOTATION Company T&C*\n${est.termsItems.map((t) => `- ${t}`).join('\n')}`
+      ? est.termsItems.join('\n')
       : DEFAULT_SALE_ORDER_TERMS;
 
   return {
@@ -218,6 +240,11 @@ export function savedSaleOrderToDraft(rec: SavedSaleOrderRecord): SaleOrderDraft
     dueDate: rec.dueDate,
     paymentType: rec.paymentType || 'Cash',
     advancePaid: Number(rec.advancePaid) || 0,
+    advanceVerificationStatus: rec.advanceVerificationStatus,
+    advanceVerifiedBy: rec.advanceVerifiedBy,
+    advanceVerifiedAt: rec.advanceVerifiedAt,
+    advanceReportedBy: rec.advanceReportedBy,
+    paymentHistory: rec.paymentHistory ? rec.paymentHistory.map((p) => ({ ...p })) : undefined,
     termsTitle: rec.termsTitle || 'Sale Order',
     termsDescription: rec.termsDescription || DEFAULT_SALE_ORDER_TERMS,
     discountPct: Number(rec.discountPct) || 0,
@@ -279,6 +306,15 @@ interface SaleOrderTabProps {
   onPrint: () => void;
   onOpenSavedOrdersTab?: () => void;
   onConvertToTaxInvoice?: (order: SavedSaleOrderRecord) => void;
+  /** When true (e.g. Freelancer Sale Order), locks Advance Paid & Paid checkbox so advance cannot be modified */
+  lockAdvancePaid?: boolean;
+  /** When true, locks Customer Name, Phone & Location (and hides Copy) so only items can be re-edited */
+  lockCustomerDetails?: boolean;
+  /** Optional isolated save handler (e.g. for Freelancer Sale Orders) */
+  onCustomSaveSaleOrder?: (payload: {
+    draft: SaleOrderDraft;
+    totals: ReturnType<typeof computeSaleOrderTotals>;
+  }) => void;
 }
 
 export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
@@ -289,11 +325,73 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
   onPrint,
   onOpenSavedOrdersTab,
   onConvertToTaxInvoice,
+  lockAdvancePaid = false,
+  lockCustomerDetails = false,
+  onCustomSaveSaleOrder,
 }) => {
-  const { savedEstimations, savedSaleOrders, saveSaleOrderToDb } = usePriceMaster();
+  const { savedEstimations, savedSaleOrders, saveSaleOrderToDb, savedCustomProducts, rates } = usePriceMaster();
+  const [catalogShutterType, setCatalogShutterType] = useState<'with_shutter' | 'without_shutter'>('with_shutter');
+  const [selectedCatalogCode, setSelectedCatalogCode] = useState('');
+  const [selectedSavedId, setSelectedSavedId] = useState('');
+  const [showCatalogModal, setShowCatalogModal] = useState(false);
+  const [catalogAddedToast, setCatalogAddedToast] = useState<{
+    heading: string;
+    title: string;
+    details: string;
+    totalRows: number;
+    nonce: number;
+  } | null>(null);
+
+  const matchCatalogPreset = (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return undefined;
+    const upper = trimmed.toUpperCase();
+    const exact = STANDARD_CATALOG_PRESETS.find((p) => p.code.toUpperCase() === upper);
+    if (exact) return exact;
+    const codeMatch = upper.match(/^([A-Z]+\d*[A-Z]*)\b/);
+    if (codeMatch) {
+      return STANDARD_CATALOG_PRESETS.find((p) => p.code.toUpperCase() === codeMatch[1]);
+    }
+    return undefined;
+  };
+
+  const recalcRowFromCatalog = (
+    row: SavedSaleOrderItem,
+    nextWidth: number,
+    nextHeight: number,
+    presetOverride?: (typeof STANDARD_CATALOG_PRESETS)[number]
+  ): Partial<SavedSaleOrderItem> => {
+    const preset = presetOverride || matchCatalogPreset(row.name);
+    if (!preset) return {};
+    const useShutter =
+      preset.category === 'window' || preset.category === 'ventilator'
+        ? catalogShutterType
+        : preset.shutterType;
+    const pricing = computeCatalogRowPricing(
+      {
+        category: preset.category,
+        code: preset.code,
+        panelCount: preset.panelCount,
+        width: nextWidth > 0 ? nextWidth : preset.width,
+        height: nextHeight > 0 ? nextHeight : preset.height,
+        shutterType: useShutter,
+        doorSection: preset.doorSection,
+        withSill: preset.withSill,
+        priceIncreasePercentage: row.marginPct,
+      },
+      rates
+    );
+    return {
+      price: pricing.finalPrice,
+      basePrice: pricing.basePrice,
+      marginPct: pricing.marginPct,
+      marginAmount: pricing.marginAmount,
+    };
+  };
   const [paymentTypes, setPaymentTypes] = useState<string[]>(DEFAULT_PAYMENT_TYPES);
   const [showAddPaymentInput, setShowAddPaymentInput] = useState(false);
   const [newPaymentType, setNewPaymentType] = useState('');
+  const [additionalPaymentInput, setAdditionalPaymentInput] = useState('');
   const [showDescBox, setShowDescBox] = useState(Boolean(draft.description));
   const [showPreview, setShowPreview] = useState(false);
   const [showThemeModal, setShowThemeModal] = useState(false);
@@ -414,10 +512,162 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
       showToast('Add at least one item before saving the Sale Order.');
       return;
     }
+    if (totals.advancePaid > totals.grandTotal) {
+      showToast(
+        `Advance Paid (₹${fmtINR(totals.advancePaid)}) cannot exceed Sale Order Total (₹${fmtINR(totals.grandTotal)}). Please correct it before saving.`
+      );
+      return;
+    }
+
+    if (onCustomSaveSaleOrder) {
+      const validRows = draft.items.filter((r) => r.name.trim() || (Number(r.price) || 0) > 0);
+      if (validRows.length === 0) {
+        showToast('Add at least one item before saving.');
+        return;
+      }
+      onCustomSaveSaleOrder({ draft, totals });
+      return;
+    }
+
+    const currentErp = loadErpState();
+    const currentUser = getActiveUser(currentErp);
+    const isAdminUser = currentUser.role === 'Admin';
+    const existingSavedOrder = activeSaleOrderId
+      ? savedSaleOrders.find((o) => o.id === activeSaleOrderId)
+      : undefined;
+    const verifiedPaidFloor = existingSavedOrder
+      ? existingSavedOrder.paymentHistory && existingSavedOrder.paymentHistory.length > 0
+        ? Number(
+            existingSavedOrder.paymentHistory
+              .filter((p) => p.verificationStatus === 'verified')
+              .reduce((s, p) => s + (Number(p.amount) || 0), 0)
+              .toFixed(2)
+          )
+        : existingSavedOrder.advanceVerificationStatus === 'verified'
+          ? Number(existingSavedOrder.advancePaid) || 0
+          : 0
+      : 0;
+    if (!isAdminUser && verifiedPaidFloor > 0 && totals.advancePaid + 0.01 < verifiedPaidFloor) {
+      showToast(
+        `Verified payment (₹${fmtINR(verifiedPaidFloor)}) cannot be reduced or cleared without Admin permission.`
+      );
+      return;
+    }
+    const isUnchangedVerified =
+      existingSavedOrder?.advanceVerificationStatus === 'verified' &&
+      Number(existingSavedOrder.advancePaid) === totals.advancePaid;
+
+    let nextVerificationStatus: 'pending' | 'verified' | 'rejected' | undefined = undefined;
+    let nextVerifiedBy = draft.advanceVerifiedBy;
+    let nextVerifiedAt = draft.advanceVerifiedAt;
+    let nextReportedBy = draft.advanceReportedBy;
+
+    if (totals.advancePaid <= 0) {
+      nextVerificationStatus = undefined;
+      nextVerifiedBy = undefined;
+      nextVerifiedAt = undefined;
+      nextReportedBy = undefined;
+    } else if (totals.advancePaid > 0) {
+      if (isAdminUser) {
+        nextVerificationStatus = 'verified';
+        nextVerifiedBy = currentUser.name;
+        nextVerifiedAt = new Date().toISOString();
+      } else if (isUnchangedVerified) {
+        nextVerificationStatus = 'verified';
+      } else {
+        nextVerificationStatus = 'pending';
+        nextVerifiedBy = undefined;
+        nextVerifiedAt = undefined;
+        nextReportedBy = currentUser.name;
+      }
+    }
+
+    const prevHistory =
+      existingSavedOrder?.paymentHistory ||
+      draft.paymentHistory ||
+      (existingSavedOrder && Number(existingSavedOrder.advancePaid) > 0
+        ? [
+            {
+              id: `pay_init_${existingSavedOrder.id}`,
+              stage: 'Advance' as const,
+              amount: Number(existingSavedOrder.advancePaid),
+              date: existingSavedOrder.orderDate,
+              paymentType: existingSavedOrder.paymentType || 'Cash',
+              enteredBy: existingSavedOrder.advanceReportedBy || existingSavedOrder.owner_name || 'Staff',
+              verificationStatus: existingSavedOrder.advanceVerificationStatus || ('verified' as const),
+              verifiedBy: existingSavedOrder.advanceVerifiedBy,
+              verifiedAt: existingSavedOrder.advanceVerifiedAt,
+            },
+          ]
+        : []);
+
+    const prevTotalPaid = existingSavedOrder ? Number(existingSavedOrder.advancePaid) || 0 : 0;
+    const addedPayment = totals.advancePaid - prevTotalPaid;
+    let nextPaymentHistory: SaleOrderPaymentEntry[] = [...prevHistory];
+
+    if (totals.advancePaid <= 0) {
+      nextPaymentHistory = [];
+    } else if (addedPayment > 0) {
+      const stage: SaleOrderPaymentEntry['stage'] =
+        prevHistory.length === 0
+          ? 'Advance'
+          : totals.balanceDue <= 0
+            ? 'Delivery / Final'
+            : 'Installment';
+      nextPaymentHistory.push({
+        id: `pay_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        stage,
+        amount: Number(addedPayment.toFixed(2)),
+        date: new Date().toISOString().slice(0, 10),
+        paymentType: draft.paymentType || 'Cash',
+        enteredBy: currentUser.name,
+        verificationStatus: isAdminUser ? 'verified' : 'pending',
+        verifiedBy: isAdminUser ? currentUser.name : undefined,
+        verifiedAt: isAdminUser ? new Date().toISOString() : undefined,
+      });
+    } else if (addedPayment < 0) {
+      let remainingToKeep = totals.advancePaid;
+      const trimmed: SaleOrderPaymentEntry[] = [];
+      for (const p of prevHistory) {
+        if (remainingToKeep <= 0.01) break;
+        const pAmt = Number(p.amount) || 0;
+        if (pAmt <= remainingToKeep + 0.01) {
+          trimmed.push(p);
+          remainingToKeep = Math.max(0, Number((remainingToKeep - pAmt).toFixed(2)));
+        } else {
+          trimmed.push({ ...p, amount: Number(remainingToKeep.toFixed(2)) });
+          remainingToKeep = 0;
+        }
+      }
+      nextPaymentHistory = trimmed;
+    }
+
+    const targetOrderNo = draft.orderNo.trim() || getNextSaleOrderNumber(savedSaleOrders);
+    const duplicateEstOrder = savedSaleOrders.find(
+      (o) =>
+        o.id !== activeSaleOrderId &&
+        ((draft.sourceEstId && o.sourceEstId === draft.sourceEstId) ||
+          (draft.sourceEstNo && o.sourceEstNo === draft.sourceEstNo))
+    );
+    if (duplicateEstOrder) {
+      showToast(
+        `Duplicate bill not allowed: ${draft.sourceEstNo || 'this estimation'} is already converted to ${duplicateEstOrder.orderNo}.`
+      );
+      return;
+    }
+    const duplicateNoOrder = savedSaleOrders.find(
+      (o) =>
+        o.id !== activeSaleOrderId &&
+        (o.orderNo || '').trim().toLowerCase() === targetOrderNo.toLowerCase()
+    );
+    if (duplicateNoOrder) {
+      showToast(`Duplicate bill not allowed: Sale Order ${targetOrderNo} already exists.`);
+      return;
+    }
 
     const { saleOrder } = saveSaleOrderToDb({
       id: activeSaleOrderId || undefined,
-      orderNo: draft.orderNo.trim() || getNextSaleOrderNumber(savedSaleOrders),
+      orderNo: targetOrderNo,
       sourceEstId: draft.sourceEstId,
       sourceEstNo: draft.sourceEstNo,
       client: draft.client.trim() || 'Walk-in Client',
@@ -428,6 +678,11 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
       paymentType: draft.paymentType || 'Cash',
       advancePaid: totals.advancePaid,
       balanceDue: totals.balanceDue,
+      advanceVerificationStatus: nextVerificationStatus,
+      advanceVerifiedBy: nextVerifiedBy,
+      advanceVerifiedAt: nextVerifiedAt,
+      advanceReportedBy: nextReportedBy,
+      paymentHistory: nextPaymentHistory,
       termsTitle: draft.termsTitle || 'Sale Order',
       termsDescription: draft.termsDescription,
       discountPct: Number(draft.discountPct) || 0,
@@ -444,6 +699,24 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
       subtotal: totals.subtotal,
       grandTotal: totals.grandTotal,
     });
+
+    if (nextVerificationStatus === 'pending' && totals.advancePaid > 0) {
+      const nowIso = new Date().toISOString();
+      const adminNotif = {
+        id: `notif_so_adv_${Date.now()}`,
+        firmId: currentErp.activeFirmId,
+        recipientUserId: 'ADMIN_ALL',
+        title: `Advance Verification Needed: ${saleOrder.orderNo}`,
+        message: `${currentUser.name} entered ₹${fmtINR(totals.advancePaid)} advance for ${saleOrder.client}. Please verify if payment was received.`,
+        kind: 'warning' as const,
+        read: false,
+        createdAt: nowIso,
+      };
+      saveErpState({
+        ...currentErp,
+        notifications: [adminNotif, ...(currentErp.notifications || [])].slice(0, 100),
+      });
+    }
 
     // Reset all items & fields to a fresh blank Sale Order with the next SO number, then move to Saved Orders tab
     const nextOrdersList = [saleOrder, ...savedSaleOrders.filter((o) => o.id !== saleOrder.id)];
@@ -618,11 +891,19 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
               </label>
               <input
                 type="text"
-                list="sale-order-clients"
+                list={lockCustomerDetails ? undefined : 'sale-order-clients'}
+                readOnly={lockCustomerDetails}
                 value={draft.client}
-                onChange={(e) => updateField('client', e.target.value)}
+                onChange={(e) => {
+                  if (lockCustomerDetails) return;
+                  updateField('client', e.target.value);
+                }}
                 placeholder="Search by Name/Phone *"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#172b4d] focus:outline-none focus:border-[#1685ed]"
+                className={`w-full px-3 py-2 rounded-lg border text-xs font-semibold focus:outline-none ${
+                  lockCustomerDetails
+                    ? 'border-slate-200 bg-slate-100 text-slate-600 cursor-not-allowed'
+                    : 'border-slate-300 bg-white text-[#172b4d] focus:border-[#1685ed]'
+                }`}
               />
               <datalist id="sale-order-clients">
                 {Array.from(
@@ -666,8 +947,10 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                       <input
                         type="tel"
                         inputMode="numeric"
+                        readOnly={lockCustomerDetails}
                         value={local10}
                         onChange={(e) => {
+                          if (lockCustomerDetails) return;
                           let digits = e.target.value.replace(/^\s*\+91\s*/, '').replace(/\D/g, '');
                           if (digits.length > 10 && digits.startsWith('91')) {
                             digits = digits.slice(2);
@@ -677,7 +960,11 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                         }}
                         placeholder="9876543210"
                         maxLength={10}
-                        className="min-w-0 flex-1 px-2.5 py-2 text-xs font-mono bg-white text-[#172b4d] focus:outline-none"
+                        className={`min-w-0 flex-1 px-2.5 py-2 text-xs font-mono focus:outline-none ${
+                          lockCustomerDetails
+                            ? 'bg-slate-100 text-slate-600 cursor-not-allowed'
+                            : 'bg-white text-[#172b4d]'
+                        }`}
                       />
                     </div>
                   </>
@@ -691,10 +978,18 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
               </label>
               <input
                 type="text"
+                readOnly={lockCustomerDetails}
                 value={draft.location}
-                onChange={(e) => updateField('location', e.target.value)}
+                onChange={(e) => {
+                  if (lockCustomerDetails) return;
+                  updateField('location', e.target.value);
+                }}
                 placeholder="Delivery Site"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-[#172b4d] focus:outline-none focus:border-[#1685ed]"
+                className={`w-full px-3 py-2 rounded-lg border text-xs focus:outline-none ${
+                  lockCustomerDetails
+                    ? 'border-slate-200 bg-slate-100 text-slate-600 cursor-not-allowed'
+                    : 'border-slate-300 bg-white text-[#172b4d] focus:border-[#1685ed]'
+                }`}
               />
             </div>
           </div>
@@ -728,7 +1023,8 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
               <tr className="bg-[#f8fafc] text-slate-600 uppercase text-[11px] font-bold">
                 <th rowSpan={2} className="border border-slate-200 px-2 py-2 text-center w-10">#</th>
                 <th rowSpan={2} className="border border-slate-200 px-3 py-2 text-left">ITEM</th>
-                <th rowSpan={2} className="border border-slate-200 px-2 py-2 text-center w-32">WIDTH×HEIGHT</th>
+                <th rowSpan={2} className="border border-slate-200 px-2 py-2 text-center w-24">Width (CM)</th>
+                <th rowSpan={2} className="border border-slate-200 px-2 py-2 text-center w-24">Height (CM)</th>
                 <th rowSpan={2} className="border border-slate-200 px-2 py-2 text-center w-20">QTY</th>
                 <th rowSpan={2} className="border border-slate-200 px-2 py-2 text-center w-24">UNIT</th>
                 <th rowSpan={2} className="border border-slate-200 px-2 py-2 text-right w-28">PRICE/UNIT</th>
@@ -769,9 +1065,44 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                     <td className="border border-slate-200 px-2 py-1.5">
                       <input
                         type="text"
+                        list="sale-order-catalog-suggestions"
                         value={row.name}
-                        onChange={(e) => updateRow(row.id, { name: e.target.value })}
-                        placeholder="Item name..."
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const matchedSaved = savedCustomProducts.find(
+                            (p) =>
+                              p.productName.toLowerCase() === val.trim().toLowerCase() ||
+                              `${p.productName} (${p.frameSize})`.toLowerCase() === val.trim().toLowerCase()
+                          );
+                          if (matchedSaved) {
+                            updateRow(row.id, {
+                              name: val,
+                              width: matchedSaved.width,
+                              height: matchedSaved.height,
+                              widthHeightText: `${matchedSaved.width}×${matchedSaved.height} cm`,
+                              price: Number(matchedSaved.savedFinalPrice) || 0,
+                              basePrice: Number(matchedSaved.savedBasePrice) || undefined,
+                            });
+                            return;
+                          }
+                          const preset = matchCatalogPreset(val);
+                          if (preset && (val.trim().toUpperCase() === preset.code.toUpperCase() || val === preset.label)) {
+                            const w = row.width > 0 ? row.width : preset.width;
+                            const h = row.height > 0 ? row.height : preset.height;
+                            const pricingPatch = recalcRowFromCatalog(row, w, h, preset);
+                            updateRow(row.id, {
+                              name: preset.label,
+                              width: w,
+                              height: h,
+                              widthHeightText: `${w}×${h} cm`,
+                              unit: row.unit || 'NOS',
+                              ...pricingPatch,
+                            });
+                            return;
+                          }
+                          updateRow(row.id, { name: val });
+                        }}
+                        placeholder="Item name or W1, W2, W3, D1..."
                         className="w-full px-2 py-1 text-xs font-semibold text-[#172b4d] bg-transparent border border-transparent hover:border-slate-200 focus:border-[#1685ed] focus:bg-white rounded focus:outline-none"
                       />
                       {row.accessoriesNote && (
@@ -780,21 +1111,44 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                         </div>
                       )}
                     </td>
-                    <td className="border border-slate-200 px-2 py-1.5">
+                    <td className="border border-slate-200 px-1.5 py-1.5">
                       <input
-                        type="text"
-                        value={row.widthHeightText ?? `${row.width} × ${row.height}`}
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={row.width || ''}
                         onChange={(e) => {
-                          const raw = e.target.value;
-                          const parts = raw.split(/[x×*]/i).map((p) => parseFloat(p.trim()));
+                          const w = Math.max(0, parseFloat(e.target.value) || 0);
+                          const h = Number(row.height) || 0;
+                          const pricingPatch = recalcRowFromCatalog(row, w, h);
                           updateRow(row.id, {
-                            widthHeightText: raw,
-                            width: Number.isFinite(parts[0]) ? parts[0] : row.width,
-                            height: Number.isFinite(parts[1]) ? parts[1] : row.height,
+                            width: w,
+                            widthHeightText: `${w} × ${h}`,
+                            ...pricingPatch,
                           });
                         }}
-                        placeholder="150 × 140"
-                        className="w-full px-2 py-1 text-center font-mono text-xs text-[#172b4d] bg-transparent border border-transparent hover:border-slate-200 focus:border-[#1685ed] focus:bg-white rounded focus:outline-none"
+                        placeholder="150"
+                        className="w-full px-1.5 py-1 text-center font-mono text-xs text-[#172b4d] bg-transparent border border-transparent hover:border-slate-200 focus:border-[#1685ed] focus:bg-white rounded focus:outline-none"
+                      />
+                    </td>
+                    <td className="border border-slate-200 px-1.5 py-1.5">
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={row.height || ''}
+                        onChange={(e) => {
+                          const h = Math.max(0, parseFloat(e.target.value) || 0);
+                          const w = Number(row.width) || 0;
+                          const pricingPatch = recalcRowFromCatalog(row, w, h);
+                          updateRow(row.id, {
+                            height: h,
+                            widthHeightText: `${w} × ${h}`,
+                            ...pricingPatch,
+                          });
+                        }}
+                        placeholder="140"
+                        className="w-full px-1.5 py-1 text-center font-mono text-xs text-[#172b4d] bg-transparent border border-transparent hover:border-slate-200 focus:border-[#1685ed] focus:bg-white rounded focus:outline-none"
                       />
                     </td>
                     <td className="border border-slate-200 px-2 py-1.5">
@@ -884,23 +1238,82 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
               })}
 
               {/* Footer TOTAL Row */}
+              <datalist id="sale-order-catalog-suggestions">
+                {STANDARD_CATALOG_PRESETS.map((p) => (
+                  <option key={p.code} value={p.label} />
+                ))}
+                {savedCustomProducts.map((p) => (
+                  <option key={p.id} value={`${p.productName} (${p.frameSize})`} />
+                ))}
+              </datalist>
               <tr className="bg-[#f8fafc] font-bold">
                 <td className="border border-slate-200 px-2 py-2"></td>
                 <td className="border border-slate-200 px-2 py-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangeDraft((prev) => ({
-                        ...prev,
-                        items: [...prev.items, createEmptySaleOrderRow()],
-                      }))
-                    }
-                    className="px-3 py-1.5 rounded border border-[#1685ed] bg-white hover:bg-[#eaf3ff] text-[#1685ed] text-xs font-extrabold transition-colors"
-                  >
-                    ADD ROW
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeDraft((prev) => ({
+                          ...prev,
+                          items: [...prev.items, createEmptySaleOrderRow()],
+                        }))
+                      }
+                      className="px-3 py-1.5 rounded border border-[#1685ed] bg-white hover:bg-[#eaf3ff] text-[#1685ed] text-xs font-extrabold transition-colors"
+                    >
+                      ADD ROW
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowCatalogModal(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#0f172a] hover:bg-slate-800 text-white text-xs font-extrabold transition-colors cursor-pointer shadow-xs"
+                    >
+                      <Sliders className="h-3.5 w-3.5 text-cyan-400" />
+                      <span>+ Standard Catalog Calculator</span>
+                    </button>
+
+                    {savedCustomProducts.length > 0 && (
+                      <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-amber-300">
+                        <BookmarkCheck className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                        <select
+                          value={selectedSavedId}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            setSelectedSavedId(id);
+                            const found = savedCustomProducts.find((p) => p.id === id);
+                            if (found) {
+                              const newRow = createEmptySaleOrderRow({
+                                name: `${found.productName} (${found.frameSize})`,
+                                width: found.width,
+                                height: found.height,
+                                widthHeightText: `${found.width}×${found.height} cm`,
+                                qty: 1,
+                                unit: 'NOS',
+                                price: Number(found.savedFinalPrice) || 0,
+                                basePrice: Number(found.savedBasePrice) || undefined,
+                              });
+                              onChangeDraft((prev) => ({
+                                ...prev,
+                                items: [...prev.items, newRow],
+                              }));
+                              setSelectedSavedId('');
+                              showToast(`Added ${found.productName} to Sale Order.`);
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded border border-slate-200 bg-white text-[11px] font-semibold text-[#172b4d] focus:outline-none focus:border-[#1685ed]"
+                        >
+                          <option value="">+ Add Saved Product</option>
+                          {savedCustomProducts.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.productName} ({p.frameSize} • {p.width}×{p.height} cm) — ₹{fmtINR(p.savedFinalPrice)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
                 </td>
-                <td className="border border-slate-200 px-2 py-2 text-right uppercase text-slate-600">TOTAL</td>
+                <td colSpan={2} className="border border-slate-200 px-2 py-2 text-right uppercase text-slate-600">TOTAL</td>
                 <td className="border border-slate-200 px-2 py-2 text-center font-mono text-[#172b4d]">
                   {totals.totalQty}
                 </td>
@@ -999,16 +1412,49 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
               </div>
 
               <div className="pt-2 border-t border-slate-200 grid grid-cols-2 gap-2.5">
+                {(() => {
+                  const activeUserNow = getActiveUser(loadErpState());
+                  const isAdminNow = activeUserNow.role === 'Admin';
+                  const existingOrdNow = activeSaleOrderId
+                    ? savedSaleOrders.find((o) => o.id === activeSaleOrderId)
+                    : undefined;
+                  const verifiedFloor = existingOrdNow
+                    ? existingOrdNow.paymentHistory && existingOrdNow.paymentHistory.length > 0
+                      ? Number(
+                          existingOrdNow.paymentHistory
+                            .filter((p) => p.verificationStatus === 'verified')
+                            .reduce((s, p) => s + (Number(p.amount) || 0), 0)
+                            .toFixed(2)
+                        )
+                      : existingOrdNow.advanceVerificationStatus === 'verified'
+                        ? Number(existingOrdNow.advancePaid) || 0
+                        : 0
+                    : 0;
+                  const isVerifiedLocked = !isAdminNow && verifiedFloor > 0;
+                  return (
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="block text-[10px] font-bold text-slate-500">Advance Paid (₹)</label>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer select-none">
+                    <label
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-bold select-none ${
+                        lockAdvancePaid || (isVerifiedLocked && verifiedFloor >= totals.grandTotal)
+                          ? 'text-slate-400 cursor-not-allowed'
+                          : 'text-slate-700 cursor-pointer'
+                      }`}
+                    >
                       <input
                         type="checkbox"
+                        disabled={lockAdvancePaid || (isVerifiedLocked && verifiedFloor >= totals.grandTotal)}
                         checked={totals.grandTotal > 0 && totals.advancePaid >= totals.grandTotal}
                         onChange={(e) => {
+                          if (lockAdvancePaid) return;
                           if (e.target.checked) {
                             updateField('advancePaid', totals.grandTotal);
+                          } else if (isVerifiedLocked) {
+                            updateField('advancePaid', verifiedFloor);
+                            showToast(
+                              `Verified payment ₹${fmtINR(verifiedFloor)} is locked by Admin.`
+                            );
                           } else {
                             updateField('advancePaid', 0);
                           }
@@ -1020,14 +1466,118 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                   </div>
                   <input
                     type="number"
-                    min={0}
+                    min={isVerifiedLocked ? verifiedFloor : 0}
+                    max={totals.grandTotal}
                     step="any"
+                    readOnly={lockAdvancePaid || (isVerifiedLocked && verifiedFloor >= totals.grandTotal)}
                     value={draft.advancePaid || ''}
                     placeholder="0"
-                    onChange={(e) => updateField('advancePaid', Math.max(0, parseFloat(e.target.value) || 0))}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono text-xs font-bold text-emerald-700 focus:outline-none focus:border-emerald-500"
+                    onChange={(e) => {
+                      if (lockAdvancePaid) return;
+                      const rawVal = Math.max(0, parseFloat(e.target.value) || 0);
+                      updateField('advancePaid', rawVal);
+                    }}
+                    onBlur={() => {
+                      if (lockAdvancePaid) return;
+                      if (isVerifiedLocked && (Number(draft.advancePaid) || 0) < verifiedFloor) {
+                        showToast(
+                          `Verified payment ₹${fmtINR(verifiedFloor)} cannot be reduced without Admin permission.`
+                        );
+                        updateField('advancePaid', verifiedFloor);
+                      }
+                    }}
+                    className={`w-full px-2.5 py-1.5 rounded-lg border bg-white font-mono text-xs font-bold focus:outline-none ${
+                      totals.advancePaid > totals.grandTotal
+                        ? 'border-rose-500 text-rose-700 focus:border-rose-600 bg-rose-50/40'
+                        : lockAdvancePaid || (isVerifiedLocked && verifiedFloor >= totals.grandTotal)
+                          ? 'border-emerald-300 bg-emerald-50/50 text-emerald-800 cursor-not-allowed'
+                          : 'border-slate-300 text-emerald-700 focus:border-emerald-500'
+                    }`}
                   />
+                  {lockAdvancePaid && (
+                    <div className="mt-1 text-[10px] font-bold text-emerald-700">
+                      🔒 Advance locked (cannot change)
+                    </div>
+                  )}
+                  {!lockAdvancePaid && verifiedFloor > 0 && totals.advancePaid < totals.grandTotal && (
+                    <div className="mt-2 p-2 rounded-lg bg-blue-50/70 border border-blue-200 space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-bold text-blue-900">
+                        <span>+ Add Additional Payment (₹)</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateField('advancePaid', totals.grandTotal);
+                            setAdditionalPaymentInput('');
+                          }}
+                          className="text-blue-600 hover:text-blue-800 underline cursor-pointer"
+                        >
+                          Full Balance (₹{fmtINR(totals.balanceDue)})
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min="0"
+                          max={totals.balanceDue}
+                          step="any"
+                          value={additionalPaymentInput}
+                          onChange={(e) => setAdditionalPaymentInput(e.target.value)}
+                          placeholder={`Max ₹${fmtINR(totals.balanceDue)}`}
+                          className="flex-1 min-w-0 px-2 py-1 rounded-md border border-blue-200 bg-white font-mono text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const addAmt = Math.max(0, parseFloat(additionalPaymentInput) || 0);
+                            if (addAmt <= 0) {
+                              showToast('Enter an additional payment amount greater than 0.');
+                              return;
+                            }
+                            const nextTotal = Math.min(
+                              totals.grandTotal,
+                              Number(((Number(draft.advancePaid) || 0) + addAmt).toFixed(2))
+                            );
+                            updateField('advancePaid', nextTotal);
+                            setAdditionalPaymentInput('');
+                            showToast(`Added ₹${fmtINR(addAmt)} (Total Paid: ₹${fmtINR(nextTotal)}). Click Save Order to confirm.`);
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                        >
+                          + Add
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {isVerifiedLocked && (
+                    <div className="mt-1 text-[10px] font-bold text-emerald-700">
+                      🔒 ₹{fmtINR(verifiedFloor)} verified by Admin (cannot reduce without Admin permission)
+                    </div>
+                  )}
+                  {totals.advancePaid > totals.grandTotal && (
+                    <div className="mt-1 text-[10px] font-bold text-rose-600">
+                      Cannot exceed Total (₹{fmtINR(totals.grandTotal)}). Correct it to save.
+                    </div>
+                  )}
+                  {totals.advancePaid > 0 && (
+                    <div className="mt-1">
+                      {draft.advanceVerificationStatus === 'verified' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          ✓ Verified by Admin{draft.advanceVerifiedBy ? ` (${draft.advanceVerifiedBy})` : ''}
+                        </span>
+                      ) : draft.advanceVerificationStatus === 'rejected' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                          ✕ Advance Rejected by Admin
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                          ⏳ Pending Admin Verification
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
+                  );
+                })()}
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 mb-1">Balance Due (₹)</label>
                   <div
@@ -1287,6 +1837,167 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Direct Standard Catalog Calculator Modal */}
+      {showCatalogModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-2 sm:p-5">
+          <div className="bg-slate-950 text-slate-100 rounded-2xl shadow-2xl border border-slate-700 max-w-7xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3 border-b border-slate-800 bg-slate-900">
+              <div className="flex items-center gap-2.5">
+                <Sliders className="h-4 w-4 text-cyan-400" />
+                <span className="text-sm font-extrabold text-white">
+                  Standard Catalog — Item Price Configurator (Add Directly to Sale Order)
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCatalogModal(false)}
+                  className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  Done · View Sale Order ({draft.items.filter((r) => r.name.trim() || (Number(r.price) || 0) > 0).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCatalogModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                  title="Close"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3 sm:p-5">
+              <ConfigurationForm
+                onAddItem={(newItemData) => {
+                  const rowFromCalc = quotationItemToNmf01Row({
+                    ...newItemData,
+                    id: `so_calc_${Date.now()}`,
+                  });
+                  const addQty = Math.max(1, Number(rowFromCalc.qty) || 1);
+                  const newOrderRow = createEmptySaleOrderRow({
+                    name: rowFromCalc.name,
+                    width: rowFromCalc.width,
+                    height: rowFromCalc.height,
+                    widthHeightText: `${rowFromCalc.width}×${rowFromCalc.height} cm`,
+                    qty: addQty,
+                    unit: 'NOS',
+                    price: rowFromCalc.price,
+                    basePrice: rowFromCalc.basePrice,
+                    marginPct: rowFromCalc.marginPct,
+                    marginAmount: rowFromCalc.marginAmount,
+                    accessoriesNote: rowFromCalc.accessoriesNote,
+                  });
+                  let wasMerged = false;
+                  let nextTotalRows = 0;
+                  let finalQty = addQty;
+                  onChangeDraft((prev) => {
+                    const nonEmpty = prev.items.filter(
+                      (r) => r.name.trim() !== '' || (Number(r.price) || 0) > 0
+                    );
+                    const matchIdx = nonEmpty.findIndex(
+                      (r) =>
+                        r.name.trim().toLowerCase() === newOrderRow.name.trim().toLowerCase() &&
+                        Number(r.width) === Number(newOrderRow.width) &&
+                        Number(r.height) === Number(newOrderRow.height) &&
+                        Math.abs((Number(r.price) || 0) - (Number(newOrderRow.price) || 0)) < 0.01
+                    );
+                    let nextItems: SavedSaleOrderItem[];
+                    if (matchIdx >= 0) {
+                      wasMerged = true;
+                      const existing = nonEmpty[matchIdx];
+                      finalQty = (Number(existing.qty) || 0) + addQty;
+                      const discPct = Number(existing.discountPct) || 0;
+                      const gross = finalQty * (Number(existing.price) || 0);
+                      const discAmt = discPct > 0 ? (gross * discPct) / 100 : Number(existing.discountAmount) || 0;
+                      nextItems = nonEmpty.map((r, idx) =>
+                        idx === matchIdx
+                          ? {
+                              ...r,
+                              qty: finalQty,
+                              discountAmount: Number(discAmt.toFixed(2)),
+                              amount: Number(Math.max(0, gross - discAmt).toFixed(2)),
+                            }
+                          : r
+                      );
+                    } else {
+                      nextItems = [...nonEmpty, newOrderRow];
+                    }
+                    nextTotalRows = nextItems.length;
+                    return {
+                      ...prev,
+                      items: nextItems,
+                    };
+                  });
+                  setCatalogAddedToast({
+                    heading: wasMerged
+                      ? 'Quantity Updated in Sale Order'
+                      : 'Added to Sale Order',
+                    title: rowFromCalc.name,
+                    details: `${rowFromCalc.width}×${rowFromCalc.height} cm · Qty ${finalQty} · ₹${Number(rowFromCalc.price || 0).toLocaleString('en-IN')}`,
+                    totalRows: nextTotalRows || draft.items.length + (wasMerged ? 0 : 1),
+                    nonce: Date.now(),
+                  });
+                  showToast(
+                    wasMerged
+                      ? `Updated "${rowFromCalc.name}" Qty to ${finalQty} in Sale Order!`
+                      : `Added "${rowFromCalc.name}" to Sale Order!`
+                  );
+                }}
+                editingItem={null}
+                onCancelEdit={() => setShowCatalogModal(false)}
+              />
+            </div>
+            {catalogAddedToast && (
+              <div
+                key={catalogAddedToast.nonce}
+                role="status"
+                className="fixed bottom-6 right-5 sm:w-[390px] z-[9999] rounded-2xl border border-emerald-500/60 bg-slate-950/95 shadow-2xl shadow-emerald-950/60 backdrop-blur-xl p-3.5 flex items-start gap-3 animate-fadeIn"
+              >
+                <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shrink-0">
+                  <CheckCircle2 className="h-5 w-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs sm:text-sm font-extrabold text-emerald-300 tracking-tight m-0">
+                      {catalogAddedToast.heading}
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setCatalogAddedToast(null)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                      title="Dismiss"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <p className="text-xs font-semibold text-white truncate mt-0.5 mb-0">
+                    {catalogAddedToast.title}
+                  </p>
+                  <p className="text-[11px] font-mono text-slate-300 mt-0.5 mb-0">
+                    {catalogAddedToast.details}
+                  </p>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-700/60 text-emerald-300">
+                      Sale Order: {catalogAddedToast.totalRows} {catalogAddedToast.totalRows === 1 ? 'Row' : 'Rows'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCatalogAddedToast(null);
+                        setShowCatalogModal(false);
+                      }}
+                      className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white transition-colors cursor-pointer"
+                    >
+                      View Sale Order →
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Theme Gallery Modal (Shared 22+ Themes & Custom Theme Editor) */}
       <EstimationThemeModal
@@ -1589,7 +2300,13 @@ export const SaleOrderBillMarkup: React.FC<{
               className="px-2 py-2 text-center"
               style={{ border: `1px solid ${pdfTheme.borderColor}`, color: pdfTheme.tableHeaderText }}
             >
-              Width×Height
+              Width (CM)
+            </th>
+            <th
+              className="px-2 py-2 text-center"
+              style={{ border: `1px solid ${pdfTheme.borderColor}`, color: pdfTheme.tableHeaderText }}
+            >
+              Height (CM)
             </th>
             <th
               className="px-2 py-2 text-center"
@@ -1659,7 +2376,13 @@ export const SaleOrderBillMarkup: React.FC<{
                     className="px-2 py-1.5 text-center font-mono align-top"
                     style={{ border: `1px solid ${pdfTheme.borderColor}` }}
                   >
-                    {row.widthHeightText || `${row.width} × ${row.height}`}
+                    {row.width || (row.widthHeightText ? row.widthHeightText.split(/[x×*]/i)[0]?.trim() : '—') || '—'}
+                  </td>
+                  <td
+                    className="px-2 py-1.5 text-center font-mono align-top"
+                    style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+                  >
+                    {row.height || (row.widthHeightText ? row.widthHeightText.split(/[x×*]/i)[1]?.trim() : '—') || '—'}
                   </td>
                   <td
                     className="px-2 py-1.5 text-center font-mono font-bold align-top"
@@ -1704,7 +2427,7 @@ export const SaleOrderBillMarkup: React.FC<{
             }}
           >
             <th
-              colSpan={3}
+              colSpan={4}
               className="px-2.5 py-2 text-right"
               style={{ border: `1px solid ${pdfTheme.borderColor}` }}
             >
@@ -1741,30 +2464,61 @@ export const SaleOrderBillMarkup: React.FC<{
             {draft.termsTitle || 'T01 - Terms & Conditions'}
           </div>
           {(() => {
-            const rawLines = (draft.termsDescription || '')
+            const rawLines = (draft.termsDescription || DEFAULT_SALE_ORDER_TERMS)
               .split(/\r?\n/)
               .map((l) => l.trim())
               .filter(Boolean)
+              .filter((l) => !/^description$/i.test(l) && !/^quotation company t&c\*?$/i.test(l))
               .map((l) => l.replace(/^\d+[\.\)]\s*/, '').replace(/^[-•]\s*/, ''));
             return (
               <ol
                 className="list-decimal pl-4 space-y-1 text-[10.5px] leading-snug m-0"
                 style={{ color: pdfTheme.textColor }}
               >
-                {rawLines.map((line, i) => (
-                  <li key={i} className="leading-snug">
-                    {line}
-                  </li>
-                ))}
+                {rawLines.map((line, i) => {
+                  const colonIdx = line.indexOf(':');
+                  const hasBoldPrefix = colonIdx > 0 && colonIdx <= 34;
+                  return (
+                    <li key={i} className="leading-snug">
+                      {hasBoldPrefix ? (
+                        <>
+                          <strong className="font-bold">{line.slice(0, colonIdx + 1)}</strong>
+                          {line.slice(colonIdx + 1)}
+                        </>
+                      ) : (
+                        line
+                      )}
+                    </li>
+                  );
+                })}
               </ol>
             );
           })()}
           {draft.description.trim() && (
             <div className="pt-1.5 border-t" style={{ borderColor: pdfTheme.borderColor }}>
-              <div className="font-bold text-[10px] mb-0.5" style={{ color: pdfTheme.mutedText }}>
+              <div className="font-bold text-[10px] mb-0.5 text-black">
                 Additional Notes:
               </div>
-              <div className="text-[10px] whitespace-pre-wrap leading-snug">{draft.description}</div>
+              <div className="text-[10px] whitespace-pre-wrap leading-snug">
+                {draft.description.split('\n').map((line, idx) => {
+                  if (line.trim().toLowerCase().startsWith('cutting type:')) {
+                    const colonIdx = line.indexOf(':');
+                    const labelPart = line.slice(0, colonIdx + 1);
+                    const valuePart = line.slice(colonIdx + 1);
+                    return (
+                      <div key={idx}>
+                        <span className="text-black font-bold">{labelPart}</span>
+                        <span className="text-red-600 font-semibold">{valuePart}</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={idx} className="text-red-600 font-semibold">
+                      {line || '\u00A0'}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
           {draft.imageDataUrl && (

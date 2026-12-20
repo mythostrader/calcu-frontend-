@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import type {
   ProductCategory,
   ShutterType,
@@ -14,6 +14,9 @@ import {
   getWindowVariantOptions,
   calculateWindowPartitions,
   EXTRA_GRILL_BAR_META,
+  GRILL_BAR_CATEGORIES,
+  LEGACY_EXTRA_GRILL_BAR_META,
+  buildDefaultExtraGrillOptions,
 } from '../lib/calculator';
 import { usePriceMaster } from '../context/PriceMasterContext';
 import { ACCESSORIES_CATALOG, DOOR_FRAME_RATES } from '../data/pricing';
@@ -57,6 +60,176 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
 }) => {
   const { rates } = usePriceMaster();
   const [category, setCategory] = useState<ProductCategory>('window');
+
+  // Custom Mode (6th category) state
+  interface CustomDraftItem {
+    id: string;
+    name: string;
+    width: number;
+    height: number;
+    quantity: number;
+    basePrice: number;
+    marginPct: number;
+  }
+  const [customName, setCustomName] = useState<string>('');
+  const [customWidth, setCustomWidth] = useState<number>(100);
+  const [customHeight, setCustomHeight] = useState<number>(120);
+  const [customQty, setCustomQty] = useState<number>(1);
+  const [customBasePrice, setCustomBasePrice] = useState<number>(0);
+  const [customMarginPct, setCustomMarginPct] = useState<number>(0);
+  const [customSuggestOpen, setCustomSuggestOpen] = useState<boolean>(false);
+  const [customStagingList, setCustomStagingList] = useState<CustomDraftItem[]>([]);
+
+  const doorSetSuggestions = React.useMemo(() => {
+    const list: Array<{
+      code: string;
+      name: string;
+      width: number;
+      height: number;
+      basePrice: number;
+    }> = [];
+    DOOR_FRAME_RATES.forEach((df) => {
+      const w =
+        df.section === '10"x4"'
+          ? 130
+          : ['6"x3"', '6"x4"', '7"x3"', '7"x4"', '8"x4"', '9"x4"'].includes(df.section)
+          ? 110
+          : 90;
+      const h = 210;
+      const isMain = ['6"x4"', '7"x4"', '8"x4"', '9"x4"', '10"x4"'].includes(df.section);
+      const codeNoSill = isMain ? 'MD' : 'D1';
+      const codeSill = isMain ? 'MDS' : 'DS';
+      const noSillPrice = calculateItemPrice({
+        category: 'door_frame',
+        code: codeNoSill,
+        panelCount: 1,
+        width: w,
+        height: h,
+        shutterType: 'without_shutter',
+        doorSection: df.section,
+        withSill: false,
+        ss304Enabled: false,
+        ss304Rate: 0,
+        fertechPoliEnabled: false,
+        fertechPoliRate: 0,
+        fertechPoliShutters: 0,
+        pattaKambiEnabled: false,
+        pattaKambiXValue: 0,
+        accessories: {
+          boxPartition: 0,
+          splitPartition: 0,
+          louverDesign: 0,
+          checkDesign: 0,
+          simpleDesign: 0,
+        },
+        quantity: 1,
+        priceIncreasePercentage: 0,
+      }).finalUnitPrice;
+      const sillPrice = calculateItemPrice({
+        category: 'door_frame',
+        code: codeSill,
+        panelCount: 1,
+        width: w,
+        height: h,
+        shutterType: 'without_shutter',
+        doorSection: df.section,
+        withSill: true,
+        ss304Enabled: false,
+        ss304Rate: 0,
+        fertechPoliEnabled: false,
+        fertechPoliRate: 0,
+        fertechPoliShutters: 0,
+        pattaKambiEnabled: false,
+        pattaKambiXValue: 0,
+        accessories: {
+          boxPartition: 0,
+          splitPartition: 0,
+          louverDesign: 0,
+          checkDesign: 0,
+          simpleDesign: 0,
+        },
+        quantity: 1,
+        priceIncreasePercentage: 0,
+      }).finalUnitPrice;
+
+      list.push({
+        code: codeNoSill,
+        name: `${codeNoSill} (${df.section}) – ${isMain ? 'Main Door Set' : 'Door Set'} Without Sill`,
+        width: w,
+        height: h,
+        basePrice: noSillPrice,
+      });
+      list.push({
+        code: codeSill,
+        name: `${codeSill} (${df.section}) – ${isMain ? 'Main Door Set' : 'Door Set'} With Sill`,
+        width: w,
+        height: h,
+        basePrice: sillPrice,
+      });
+    });
+
+    list.push(
+      {
+        code: 'DCW',
+        name: 'DCW (5" × 3") – Four Panel Multipurpose Window With Shutters',
+        width: 200,
+        height: 140,
+        basePrice: 0,
+      },
+      {
+        code: 'SD',
+        name: 'SD (5" × 3") – Four Panel Sliding Window With Shutters',
+        width: 200,
+        height: 140,
+        basePrice: 0,
+      },
+      {
+        code: 'BFW',
+        name: 'BFW (5" × 3") – Four Panel Bi-Folding Window With Shutters',
+        width: 200,
+        height: 140,
+        basePrice: 0,
+      },
+      {
+        code: 'FW',
+        name: 'FW (5" × 3") – Four Panel Folding Window With Shutters',
+        width: 200,
+        height: 140,
+        basePrice: 0,
+      },
+      {
+        code: 'CW',
+        name: 'CW (4" × 2½") – Corner Window',
+        width: 100,
+        height: 140,
+        basePrice: 0,
+      },
+      {
+        code: 'FGW',
+        name: 'FGW (4" × 2½") – Fixed Glass Window',
+        width: 100,
+        height: 140,
+        basePrice: 0,
+      }
+    );
+
+    return list;
+  }, []);
+
+  const filteredDoorSetSuggestions = React.useMemo(() => {
+    const q = customName.trim().toLowerCase();
+    if (!q) return doorSetSuggestions;
+    return doorSetSuggestions.filter(
+      (s) => s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q)
+    );
+  }, [customName, doorSetSuggestions]);
+
+  const computeCustomFinalUnitPrice = (base: number, pct: number) => {
+    const cleanBase = Math.max(0, Number(base) || 0);
+    const cleanPct = Math.min(99, Math.max(0, Number(pct) || 0));
+    if (cleanPct <= 0) return Math.round(cleanBase);
+    return Math.round((cleanBase / (100 - cleanPct)) * 100);
+  };
   const [title, setTitle] = useState('');
   const [panelCount, setPanelCount] = useState<number>(2);
   const [windowVariant, setWindowVariant] = useState<'' | 'A' | 'B' | 'C' | 'D'>('');
@@ -81,12 +254,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   const [ss304Rate, setSs304Rate] = useState<number>(() => rates.ss304Rate || 150);
   const [extraGrillOptions, setExtraGrillOptions] = useState<
     Record<GrillBarOptionKey, GrillBarOptionSelection>
-  >(() => ({
-    rod12mm: { enabled: false, rate: rates.rod12mmRate ?? 150 },
-    rod16mm: { enabled: false, rate: rates.rod16mmRate ?? 150 },
-    rod20mm: { enabled: false, rate: rates.rod20mmRate ?? 150 },
-    ss304RoundTube: { enabled: false, rate: rates.ss304RoundTubeRate ?? 150 },
-  }));
+  >(() => buildDefaultExtraGrillOptions(rates));
 
   // Fertech Poli Shutter Profile (2.5" x 0.75" @ ₹200 / 600 cm)
   const [fertechPoliEnabled, setFertechPoliEnabled] = useState<boolean>(false);
@@ -145,6 +313,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   const [quantity, setQuantity] = useState<number>(1);
   const [showLiveBreakdown, setShowLiveBreakdown] = useState<boolean>(true);
   const [isBoxPartitionMinimized, setIsBoxPartitionMinimized] = useState<boolean>(false);
+  const [minimizedPartitionMaps, setMinimizedPartitionMaps] = useState<Record<string, boolean>>({});
   const [isFormCardMinimized, setIsFormCardMinimized] = useState<boolean>(false);
   const [isAccessoriesMinimized, setIsAccessoriesMinimized] = useState<boolean>(false);
   const [isPriceEditLocked, setIsPriceEditLocked] = useState<boolean>(false);
@@ -154,7 +323,26 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   useEffect(() => {
     if (editingItem) {
       setCategory(editingItem.category);
-      setTitle(editingItem.title);
+      if (editingItem.category === 'custom') {
+        setCustomName(editingItem.title || '');
+        setCustomWidth(editingItem.width || 0);
+        setCustomHeight(editingItem.height || 0);
+        setCustomQty(editingItem.quantity || 1);
+        const bd = editingItem.breakdown as unknown as Record<string, number | undefined>;
+        setCustomBasePrice(bd?.baseFramePrice ?? bd?.basePrice ?? editingItem.unitPrice ?? 0);
+        setCustomMarginPct(
+          editingItem.priceIncreasePercentage ??
+            bd?.priceIncreasePercentage ??
+            bd?.priceIncreasePct ??
+            0
+        );
+        setCustomStagingList([]);
+        setCustomSuggestOpen(false);
+      }
+      const isAutoCatalogTitle =
+        !editingItem.title ||
+        /^(KW\d+|FW\d+[A-D]?|W\d+[A-D]?|V1|V2|VF|D1|DS|MD)\b/i.test(editingItem.title.trim());
+      setTitle(isAutoCatalogTitle ? '' : editingItem.title);
       setPanelCount(editingItem.panelCount);
       const varMatch = (editingItem.code || '').match(/^(?:FW|W)\d+([A-D])$/i);
       setWindowVariant(varMatch ? (varMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D') : '');
@@ -168,12 +356,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
       setSs304Enabled(editingItem.ss304Enabled);
       setSs304Rate(editingItem.ss304Rate);
       setExtraGrillOptions(() => {
-        const next: Record<GrillBarOptionKey, GrillBarOptionSelection> = {
-          rod12mm: { enabled: false, rate: rates.rod12mmRate ?? 150 },
-          rod16mm: { enabled: false, rate: rates.rod16mmRate ?? 150 },
-          rod20mm: { enabled: false, rate: rates.rod20mmRate ?? 150 },
-          ss304RoundTube: { enabled: false, rate: rates.ss304RoundTubeRate ?? 150 },
-        };
+        const next = buildDefaultExtraGrillOptions(rates);
         if (editingItem.extraGrillOptions) {
           for (const meta of EXTRA_GRILL_BAR_META) {
             const incoming = editingItem.extraGrillOptions[meta.key];
@@ -197,8 +380,10 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
       if (editingItem.pattaKambiXValue !== undefined) setPattaKambiXValue(editingItem.pattaKambiXValue);
       setAccessories(editingItem.accessories);
       setQuantity(editingItem.quantity);
-      if (editingItem.priceIncreasePercentage !== undefined) {
-        setPriceIncreasePct(editingItem.priceIncreasePercentage);
+      const incomingPct =
+        editingItem.priceIncreasePercentage ?? editingItem.breakdown?.priceIncreasePercentage;
+      if (incomingPct !== undefined) {
+        setPriceIncreasePct(incomingPct);
       }
     }
   }, [editingItem]);
@@ -371,30 +556,56 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
     }
   }, [category, windowVariant, panelCount, width, height]);
 
-  // Run live calculation
-  const liveCalculation = calculateItemPrice({
-    category,
-    code: effectiveCode,
-    panelCount,
-    width,
-    height,
-    shutterType,
-    doorSection,
-    withSill,
-    ss304Enabled,
-    ss304Rate,
-    extraGrillOptions,
-    fertechPoliEnabled,
-    fertechPoliRate,
-    fertechPoliShutters,
-    fertechPoliConfig: fertechConfig,
-    pattaKambiEnabled,
-    pattaKambiXValue,
-    accessories,
-    quantity,
-    priceIncreasePercentage: priceIncreasePct,
-    priceMaster: rates,
-  });
+  // Run live calculation (memoized to avoid recomputing on unrelated UI state changes)
+  const liveCalculation = useMemo(
+    () =>
+      calculateItemPrice({
+        category,
+        code: effectiveCode,
+        panelCount,
+        width,
+        height,
+        shutterType,
+        doorSection,
+        withSill,
+        ss304Enabled,
+        ss304Rate,
+        extraGrillOptions,
+        fertechPoliEnabled,
+        fertechPoliRate,
+        fertechPoliShutters,
+        fertechPoliConfig: fertechConfig,
+        pattaKambiEnabled,
+        pattaKambiXValue,
+        accessories,
+        quantity,
+        priceIncreasePercentage: priceIncreasePct,
+        priceMaster: rates,
+      }),
+    [
+      category,
+      effectiveCode,
+      panelCount,
+      width,
+      height,
+      shutterType,
+      doorSection,
+      withSill,
+      ss304Enabled,
+      ss304Rate,
+      extraGrillOptions,
+      fertechPoliEnabled,
+      fertechPoliRate,
+      fertechPoliShutters,
+      fertechConfig,
+      pattaKambiEnabled,
+      pattaKambiXValue,
+      accessories,
+      quantity,
+      priceIncreasePct,
+      rates,
+    ]
+  );
 
   const finalResolvedCode =
     supportsPartitionVariant && windowVariant ? effectiveCode : liveCalculation.matchedCatalogCode;
@@ -781,13 +992,14 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
             <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
               1. Select Product Category
             </label>
-            <div className="flex overflow-x-auto gap-2 pb-2 scrollbar-none sm:grid sm:grid-cols-5">
+            <div className="flex overflow-x-auto gap-2 pb-2 scrollbar-none sm:grid sm:grid-cols-6">
               {[
                 { id: 'window', label: 'Standard Window', code: 'W Series' },
                 { id: 'kitchen_window', label: 'Kitchen Window', code: 'KW Series' },
                 { id: 'french_window', label: 'French Window', code: 'FW Series' },
                 { id: 'ventilator', label: 'Ventilator', code: 'V / VF Series' },
                 { id: 'door_frame', label: 'Door Frame', code: 'D / DS / MD' },
+                { id: 'custom', label: 'CUSTOM MODE', code: 'Custom Items' },
               ].map((cat) => (
                 <button
                   key={cat.id}
@@ -805,7 +1017,387 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
             </div>
           </div>
 
+          {/* CUSTOM MODE INDEPENDENT ENTRY */}
+          {category === 'custom' && (
+            <div className="space-y-4 rounded-2xl bg-slate-900/75 border border-cyan-500/30 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-sm font-extrabold text-cyan-300 m-0">
+                    CUSTOM MODE — Independent Custom Item Entry
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-0.5 mb-0">
+                    Manually type product name (e.g. Door Set), width, height, quantity, base price and margin %.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { label: 'Door Set (90×210)', name: 'Door Set', w: 90, h: 210 },
+                    { label: 'Door Set (100×210)', name: 'Door Set', w: 100, h: 210 },
+                    { label: 'Door Set (110×210)', name: 'Door Set', w: 110, h: 210 },
+                    { label: 'Door Set (120×210)', name: 'Door Set', w: 120, h: 210 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setCustomName(preset.name);
+                        setCustomWidth(preset.w);
+                        setCustomHeight(preset.h);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-cyan-950/60 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold font-mono transition-colors"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  <span className="text-[11px] font-mono font-bold px-2.5 py-1 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                    {customStagingList.length} Queued
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                <div className="sm:col-span-4 relative">
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                    Product Name *
+                  </label>
+                  <input
+                    type="text"
+                    value={customName}
+                    onFocus={() => setCustomSuggestOpen(true)}
+                    onBlur={() => window.setTimeout(() => setCustomSuggestOpen(false), 180)}
+                    onChange={(e) => {
+                      setCustomName(e.target.value);
+                      setCustomSuggestOpen(true);
+                    }}
+                    placeholder="e.g. Door Set, DCW, SD, BFW, FW, CW, FGW..."
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                  />
+                  {customSuggestOpen && filteredDoorSetSuggestions.length > 0 && (
+                    <div className="absolute left-0 right-0 top-full mt-1 z-50 max-h-56 overflow-y-auto rounded-xl bg-slate-950 border border-cyan-500/40 shadow-2xl divide-y divide-slate-800/80">
+                      {filteredDoorSetSuggestions.map((item) => (
+                        <button
+                          key={item.name}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setCustomName(item.name);
+                            setCustomWidth(item.width);
+                            setCustomHeight(item.height);
+                            setCustomBasePrice(item.basePrice);
+                            setCustomSuggestOpen(false);
+                          }}
+                          className="w-full px-3 py-2 text-left hover:bg-cyan-950/60 flex items-center justify-between gap-2 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate">
+                              {item.name}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400">
+                              {item.width} × {item.height} cm
+                            </div>
+                          </div>
+                          <span className="text-xs font-mono font-extrabold text-emerald-400 shrink-0">
+                            ₹{item.basePrice.toLocaleString('en-IN')}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                    Width (cm)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={customWidth}
+                    onChange={(e) => setCustomWidth(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-xs font-mono text-white focus:border-cyan-500 focus:outline-none"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                    Height (cm)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={customHeight}
+                    onChange={(e) => setCustomHeight(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-xs font-mono text-white focus:border-cyan-500 focus:outline-none"
+                  />
+                </div>
+                <div className="sm:col-span-1">
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                    Qty
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={customQty}
+                    onChange={(e) => setCustomQty(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-2.5 py-2.5 text-xs font-mono text-white focus:border-cyan-500 focus:outline-none"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                    Base Price (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={customBasePrice}
+                    onChange={(e) => setCustomBasePrice(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-xs font-mono text-emerald-300 font-bold focus:border-cyan-500 focus:outline-none"
+                  />
+                </div>
+                <div className="sm:col-span-1">
+                  <button
+                    type="button"
+                    disabled={!customName.trim()}
+                    onClick={() => {
+                      if (!customName.trim()) return;
+                      setCustomStagingList((prev) => [
+                        ...prev,
+                        {
+                          id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                          name: customName.trim(),
+                          width: customWidth,
+                          height: customHeight,
+                          quantity: customQty,
+                          basePrice: customBasePrice,
+                          marginPct: customMarginPct,
+                        },
+                      ]);
+                      setCustomName('');
+                      setCustomQty(1);
+                      setCustomBasePrice(0);
+                    }}
+                    className="w-full py-2.5 px-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white text-xs font-extrabold transition-colors"
+                    title="Add to custom products list"
+                  >
+                    + Add
+                  </button>
+                </div>
+              </div>
+
+              {/* Item Price Percentage Increase / Margin (%) for Custom Mode */}
+              <div className="bg-slate-950/60 p-3.5 rounded-xl border border-slate-800 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-200">
+                      Item Price Percentage Increase / Margin (%)
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono">
+                      Formula: Base ÷ (100 - X) × 100
+                    </div>
+                  </div>
+                  <div className="text-xs font-mono font-extrabold text-emerald-400">
+                    Unit Price: ₹{computeCustomFinalUnitPrice(customBasePrice, customMarginPct).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[0, 5, 10, 15, 20, 25, 30].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => setCustomMarginPct(pct)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
+                        customMarginPct === pct
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                          : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {pct === 0 ? '0%' : `+${pct}%`}
+                    </button>
+                  ))}
+                  <div className="flex items-center gap-1.5 ml-auto">
+                    <span className="text-xs text-slate-400">+</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={99}
+                      value={customMarginPct}
+                      onChange={(e) =>
+                        setCustomMarginPct(Math.min(99, Math.max(0, Number(e.target.value) || 0)))
+                      }
+                      className="w-16 rounded-lg bg-slate-900 border border-slate-700 px-2 py-1 text-xs font-mono text-emerald-300 text-center focus:border-emerald-500 focus:outline-none"
+                    />
+                    <span className="text-xs text-slate-400">%</span>
+                  </div>
+                </div>
+              </div>
+
+              {customStagingList.length > 0 && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 overflow-hidden">
+                  <table className="w-full text-xs text-left">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-slate-400">
+                        <th className="py-2 px-3">Product Name</th>
+                        <th className="py-2 px-3">Size (cm)</th>
+                        <th className="py-2 px-3 text-right">Qty</th>
+                        <th className="py-2 px-3 text-right">Base Price</th>
+                        <th className="py-2 px-3 text-right">Margin %</th>
+                        <th className="py-2 px-3 text-right">Final Unit</th>
+                        <th className="py-2 px-3 text-right">Total</th>
+                        <th className="py-2 px-3 text-right">Remove</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70 text-slate-200">
+                      {customStagingList.map((ci) => {
+                        const finalUnit = computeCustomFinalUnitPrice(ci.basePrice, ci.marginPct);
+                        return (
+                          <tr key={ci.id}>
+                            <td className="py-2 px-3 font-bold text-white">{ci.name}</td>
+                            <td className="py-2 px-3 font-mono text-slate-400">
+                              {ci.width} × {ci.height}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono">{ci.quantity}</td>
+                            <td className="py-2 px-3 text-right font-mono text-slate-300">
+                              ₹{ci.basePrice.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono text-cyan-300">
+                              +{ci.marginPct}%
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono font-bold text-white">
+                              ₹{finalUnit.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono font-bold text-emerald-400">
+                              ₹{(finalUnit * ci.quantity).toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2 px-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCustomStagingList((prev) => prev.filter((x) => x.id !== ci.id))
+                                }
+                                className="text-rose-400 hover:text-rose-300 font-bold"
+                              >
+                                ✕
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
+                <div className="text-xs text-slate-300 font-semibold">
+                  Total Ready to Transfer:{' '}
+                  <span className="font-mono font-extrabold text-emerald-400">
+                    ₹
+                    {(
+                      customStagingList.reduce(
+                        (s, c) =>
+                          s + computeCustomFinalUnitPrice(c.basePrice, c.marginPct) * c.quantity,
+                        0
+                      ) +
+                      (customName.trim()
+                        ? computeCustomFinalUnitPrice(customBasePrice, customMarginPct) * customQty
+                        : 0)
+                    ).toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={customStagingList.length === 0 && !customName.trim()}
+                  onClick={() => {
+                    const itemsToSend: CustomDraftItem[] = [...customStagingList];
+                    if (customName.trim()) {
+                      itemsToSend.push({
+                        id: `cust-${Date.now()}`,
+                        name: customName.trim(),
+                        width: customWidth,
+                        height: customHeight,
+                        quantity: customQty,
+                        basePrice: customBasePrice,
+                        marginPct: customMarginPct,
+                      });
+                    }
+                    itemsToSend.forEach((ci) => {
+                      const base = Math.max(0, ci.basePrice);
+                      const unit = computeCustomFinalUnitPrice(base, ci.marginPct);
+                      const tot = unit * Math.max(1, ci.quantity);
+                      onAddItem({
+                        category: 'custom',
+                        code: 'CUSTOM',
+                        title: ci.name,
+                        panelCount: 1,
+                        width: ci.width,
+                        height: ci.height,
+                        shutterType: 'without_shutter',
+                        ss304Enabled: false,
+                        ss304Rate: 0,
+                        extraGrillOptions: buildDefaultExtraGrillOptions(undefined, true),
+                        fertechPoliEnabled: false,
+                        fertechPoliRate: 0,
+                        fertechPoliShutters: 0,
+                        pattaKambiEnabled: false,
+                        pattaKambiXValue: 0,
+                        accessories: {
+                          boxPartition: 0,
+                          splitPartition: 0,
+                          louverDesign: 0,
+                          checkDesign: 0,
+                          simpleDesign: 0,
+                        },
+                        quantity: ci.quantity,
+                        priceIncreasePercentage: ci.marginPct,
+                        breakdown: {
+                          matchedModelCode: 'CUSTOM',
+                          isExactMatch: true,
+                          baseWidth: ci.width,
+                          baseHeight: ci.height,
+                          basePrice: base,
+                          baseFramePrice: base,
+                          calculatedSubtotal: base,
+                          extraWidthCm: 0,
+                          extraHeightCm: 0,
+                          extraWidthCost: 0,
+                          extraHeightCost: 0,
+                          ss304Cost: 0,
+                          extraGrillCost: 0,
+                          fertechPoliCost: 0,
+                          pattaKambiSqFt: 0,
+                          pattaKambiCost: 0,
+                          boxPartitionCost: 0,
+                          splitPartitionCost: 0,
+                          louverDesignCost: 0,
+                          checkDesignCost: 0,
+                          simpleDesignCost: 0,
+                          accessoriesTotal: 0,
+                          subtotalUnitPrice: base,
+                          priceIncreasePct: ci.marginPct,
+                          priceIncreasePercentage: ci.marginPct,
+                          priceIncreaseAmount: Math.max(0, unit - base),
+                          finalUnitPrice: unit,
+                          totalPrice: tot,
+                        },
+                        unitPrice: unit,
+                        totalPrice: tot,
+                      });
+                    });
+                    setCustomStagingList([]);
+                    setCustomName('');
+                    setCustomQty(1);
+                    setCustomBasePrice(0);
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-40 text-white text-xs font-extrabold shadow-lg shadow-indigo-500/25 transition-all"
+                >
+                  {editingItem && editingItem.category === 'custom'
+                    ? '✓ Save & Update Custom Item'
+                    : '+ Add to Billing & Transfer to Estimation'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Form Grid Section */}
+          {category !== 'custom' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Left Column: Model Details & Panels */}
             <div className="space-y-4">
@@ -1087,28 +1679,131 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                 )}
               </div>
 
-              {/* SS304 Square Tube + 12mm / 16mm / 20mm Rods + SS304 Round Tube (Same Formula) */}
+              {/* Categorized Grill Bars (All use same formula: (Width × Rungs) ÷ 600 × Rate) */}
               <div className="space-y-2.5">
-                <div className="bg-slate-900/70 p-3.5 rounded-xl border border-slate-800">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Shield className="h-4 w-4 text-emerald-400" />
-                      <span className="text-xs font-semibold text-slate-200">
-                        SS304 Square Tube
-                      </span>
-                    </div>
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={ss304Enabled}
-                        onChange={(e) => setSs304Enabled(e.target.checked)}
-                        className="sr-only peer"
-                      />
-                      <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
-                    </label>
-                  </div>
+                {GRILL_BAR_CATEGORIES.map((cat) => {
+                  const enabledItems = cat.items.filter((item) => extraGrillOptions[item.key]?.enabled);
+                  return (
+                    <div
+                      key={cat.id}
+                      className="bg-slate-900/70 p-3.5 rounded-xl border border-slate-800 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Shield className="h-4 w-4 text-emerald-400" />
+                          <span className="text-xs font-bold tracking-wide text-slate-200">
+                            {cat.title}
+                          </span>
+                        </div>
+                        {enabledItems.length > 0 && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            {enabledItems.length} Selected
+                          </span>
+                        )}
+                      </div>
 
-                  {ss304Enabled && (
+                      <div className="flex flex-wrap gap-2">
+                        {cat.items.map((item) => {
+                          const isSelected = Boolean(extraGrillOptions[item.key]?.enabled);
+                          return (
+                            <button
+                              key={item.key}
+                              type="button"
+                              onClick={() => {
+                                setSs304Enabled(false);
+                                setExtraGrillOptions((prev) => {
+                                  const next = { ...prev };
+                                  const willEnable = !prev[item.key]?.enabled;
+                                  for (const meta of EXTRA_GRILL_BAR_META) {
+                                    next[meta.key] = {
+                                      ...next[meta.key],
+                                      enabled: meta.key === item.key ? willEnable : false,
+                                    };
+                                  }
+                                  return next;
+                                });
+                              }}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all flex items-center gap-1.5 ${
+                                isSelected
+                                  ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300 shadow-sm shadow-emerald-500/10'
+                                  : 'bg-slate-950/70 border-slate-700 text-slate-300 hover:border-slate-500 hover:text-white'
+                              }`}
+                            >
+                              <span>{isSelected ? '✓' : '+'}</span>
+                              <span>{item.sizeLabel}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {enabledItems.length > 0 && (
+                        <div className="pt-2.5 border-t border-slate-800 space-y-2.5">
+                          {enabledItems.map((item) => {
+                            const sel = extraGrillOptions[item.key];
+                            const calcItem = liveCalculation.extraGrillBreakdowns?.find(
+                              (g) => g.key === item.key
+                            );
+                            return (
+                              <div
+                                key={item.key}
+                                className="grid grid-cols-2 gap-3 items-center bg-slate-950/50 p-2.5 rounded-lg border border-slate-800/80"
+                              >
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-300 mb-1">
+                                    {item.label} — Y-Rate (₹ / Unit)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    value={sel.rate}
+                                    onChange={(e) =>
+                                      setExtraGrillOptions((prev) => ({
+                                        ...prev,
+                                        [item.key]: {
+                                          ...prev[item.key],
+                                          rate: Number(e.target.value),
+                                        },
+                                      }))
+                                    }
+                                    className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-emerald-300 font-mono"
+                                  />
+                                </div>
+                                <div className="text-right">
+                                  <div className="text-[10px] text-slate-400">
+                                    Calculated {item.label}
+                                  </div>
+                                  <div className="text-xs font-bold text-emerald-400 font-mono">
+                                    ₹{(calcItem?.total ?? 0).toLocaleString('en-IN')}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* Legacy grill options (only shown if editing an older saved item that enabled them) */}
+                {ss304Enabled && (
+                  <div className="bg-slate-900/70 p-3.5 rounded-xl border border-slate-800">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Shield className="h-4 w-4 text-emerald-400" />
+                        <span className="text-xs font-semibold text-slate-200">
+                          SS304 Square Tube
+                        </span>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={ss304Enabled}
+                          onChange={(e) => setSs304Enabled(e.target.checked)}
+                          className="sr-only peer"
+                        />
+                        <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
+                      </label>
+                    </div>
                     <div className="mt-3 pt-3 border-t border-slate-800 grid grid-cols-2 gap-3 items-center">
                       <div>
                         <label className="block text-[10px] text-slate-400">Y-Rate (₹ / Unit)</label>
@@ -1126,10 +1821,10 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                         </div>
                       </div>
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
 
-                {EXTRA_GRILL_BAR_META.map((meta) => {
+                {LEGACY_EXTRA_GRILL_BAR_META.filter((m) => extraGrillOptions[m.key]?.enabled).map((meta) => {
                   const sel = extraGrillOptions[meta.key];
                   const calcItem = liveCalculation.extraGrillBreakdowns?.find((g) => g.key === meta.key);
                   return (
@@ -1137,9 +1832,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <Shield className="h-4 w-4 text-emerald-400" />
-                          <span className="text-xs font-semibold text-slate-200">
-                            {meta.label}
-                          </span>
+                          <span className="text-xs font-semibold text-slate-200">{meta.label}</span>
                         </div>
                         <label className="relative inline-flex items-center cursor-pointer">
                           <input
@@ -1156,31 +1849,28 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                           <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
                         </label>
                       </div>
-
-                      {sel.enabled && (
-                        <div className="mt-3 pt-3 border-t border-slate-800 grid grid-cols-2 gap-3 items-center">
-                          <div>
-                            <label className="block text-[10px] text-slate-400">Y-Rate (₹ / Unit)</label>
-                            <input
-                              type="number"
-                              value={sel.rate}
-                              onChange={(e) =>
-                                setExtraGrillOptions((prev) => ({
-                                  ...prev,
-                                  [meta.key]: { ...prev[meta.key], rate: Number(e.target.value) },
-                                }))
-                              }
-                              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-emerald-300 font-mono"
-                            />
-                          </div>
-                          <div className="text-right">
-                            <div className="text-[10px] text-slate-400">Calculated {meta.label}</div>
-                            <div className="text-xs font-bold text-emerald-400 font-mono">
-                              ₹{(calcItem?.total ?? 0).toLocaleString('en-IN')}
-                            </div>
+                      <div className="mt-3 pt-3 border-t border-slate-800 grid grid-cols-2 gap-3 items-center">
+                        <div>
+                          <label className="block text-[10px] text-slate-400">Y-Rate (₹ / Unit)</label>
+                          <input
+                            type="number"
+                            value={sel.rate}
+                            onChange={(e) =>
+                              setExtraGrillOptions((prev) => ({
+                                ...prev,
+                                [meta.key]: { ...prev[meta.key], rate: Number(e.target.value) },
+                              }))
+                            }
+                            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-emerald-300 font-mono"
+                          />
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[10px] text-slate-400">Calculated {meta.label}</div>
+                          <div className="text-xs font-bold text-emerald-400 font-mono">
+                            ₹{(calcItem?.total ?? 0).toLocaleString('en-IN')}
                           </div>
                         </div>
-                      )}
+                      </div>
                     </div>
                   );
                 })}
@@ -2267,76 +2957,286 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                       )}
                     </div>
 
-                    {/* Other Accessories Catalog with Editable Price Option */}
-                    {ACCESSORIES_CATALOG.filter((acc) => acc.id !== 'boxPartition').map((acc) => {
-                      const qty = (accessories[acc.id as keyof AccessoriesSelection] as number) || 0;
-                      const rateMeta = accessoryRateKeys[acc.id];
-                      const currentRate =
-                        rateMeta && accessories.customRates && accessories.customRates[rateMeta.key] !== undefined
-                          ? accessories.customRates[rateMeta.key]!
-                          : acc.pricePerUnit;
+                    {/* Split Partition, Louver Design, Check Design, Simple Design — All use Box Partition Formula (Length cm × ₹/cm × Qty) */}
+                    {(
+                      [
+                        {
+                          id: 'splitPartition',
+                          label: 'Split Partition',
+                          listKey: 'splitPartitions',
+                          qtyKey: 'splitPartition',
+                          rateKey: 'splitPartitionRatePerCm',
+                        },
+                        {
+                          id: 'louverDesign',
+                          label: 'Louver Design',
+                          listKey: 'louverDesigns',
+                          qtyKey: 'louverDesign',
+                          rateKey: 'louverDesignRatePerCm',
+                        },
+                        {
+                          id: 'checkDesign',
+                          label: 'Check Design',
+                          listKey: 'checkDesigns',
+                          qtyKey: 'checkDesign',
+                          rateKey: 'checkDesignRatePerCm',
+                        },
+                        {
+                          id: 'simpleDesign',
+                          label: 'Simple Design',
+                          listKey: 'simpleDesigns',
+                          qtyKey: 'simpleDesign',
+                          rateKey: 'simpleDesignRatePerCm',
+                        },
+                      ] as const
+                    ).map((cfg) => {
+                      const entries =
+                        (accessories[cfg.listKey] as BoxPartitionItem[] | undefined) || [];
+                      const ratePerCm =
+                        (accessories.customRates?.[cfg.rateKey] as number | undefined) ??
+                        accessories.customRates?.boxPartitionRatePerCm ??
+                        12;
+                      const isMin = Boolean(minimizedPartitionMaps[cfg.id]);
+
+                      const updateEntries = (updated: BoxPartitionItem[]) => {
+                        const totalQty = updated.reduce((s, p) => s + p.qty, 0);
+                        setAccessories((prev) => ({
+                          ...prev,
+                          [cfg.listKey]: updated,
+                          [cfg.qtyKey]: totalQty,
+                        }));
+                      };
 
                       return (
                         <div
-                          key={acc.id}
-                          className="flex items-center justify-between text-xs py-1.5 px-2 rounded-lg hover:bg-slate-950/40 border-b border-slate-800/40 last:border-0"
+                          key={cfg.id}
+                          className="bg-slate-950/80 p-3 rounded-xl border border-indigo-900/40 space-y-2.5"
                         >
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium text-slate-200">{acc.name}</span>
-                            <div className="flex items-center gap-1 text-[10px] text-slate-400 font-mono bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
-                              <span>₹</span>
-                              <input
-                                type="number"
-                                min={0}
-                                step={10}
-                                disabled={isPriceEditLocked}
-                                value={currentRate}
-                                onChange={(e) => {
-                                  if (rateMeta) {
-                                    handleAccessoryRateChange(rateMeta.key, Number(e.target.value));
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-cyan-300">{cfg.label}</span>
+                              <div className="flex items-center gap-1 text-[10px] text-slate-400 font-mono bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800">
+                                <span>₹</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  disabled={isPriceEditLocked}
+                                  value={ratePerCm}
+                                  onChange={(e) =>
+                                    handleAccessoryRateChange(cfg.rateKey, Number(e.target.value))
                                   }
-                                }}
-                                className={`w-16 border rounded px-1 py-0.5 text-center font-mono font-bold text-xs focus:outline-none ${isPriceEditLocked
-                                  ? 'bg-slate-950/60 border-slate-800 text-slate-400 cursor-not-allowed'
-                                  : 'bg-slate-900 border-cyan-500 text-cyan-300 focus:border-cyan-400'
+                                  className={`w-12 border rounded px-1 text-center font-mono font-bold text-xs focus:outline-none ${
+                                    isPriceEditLocked
+                                      ? 'bg-slate-950/60 border-slate-800 text-slate-400 cursor-not-allowed'
+                                      : 'bg-slate-950 border-cyan-500 text-cyan-300 focus:border-cyan-400'
                                   }`}
-                                title={isPriceEditLocked ? 'Click Lock button to unlock rate editing' : 'Edit price rate'}
-                              />
-                              <span>/{acc.unit}</span>
+                                  title={
+                                    isPriceEditLocked
+                                      ? 'Click Lock button to unlock rate editing'
+                                      : `Edit ${cfg.label} rate per cm`
+                                  }
+                                />
+                                <span>/cm</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setIsPriceEditLocked(!isPriceEditLocked)}
+                                  className="ml-0.5 p-0.5 text-slate-500 hover:text-cyan-400"
+                                  title={isPriceEditLocked ? 'Unlock price rate editing' : 'Lock price rate'}
+                                >
+                                  {isPriceEditLocked ? (
+                                    <Lock className="h-3 w-3 text-slate-500" />
+                                  ) : (
+                                    <Unlock className="h-3 w-3 text-amber-400" />
+                                  )}
+                                </button>
+                              </div>
+                              {entries.length > 0 && (
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
+                                  {entries.length} Lengths
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => setIsPriceEditLocked(!isPriceEditLocked)}
-                                className="ml-0.5 p-0.5 text-slate-500 hover:text-cyan-400"
-                                title={isPriceEditLocked ? 'Unlock rate editing' : 'Lock rate'}
+                                onClick={() => {
+                                  const defaultLen = entries.length === 0 ? 80 : 50;
+                                  const newEntry: BoxPartitionItem = {
+                                    id: `${cfg.id}-${Date.now()}-${Math.random().toString(36).substr(2, 3)}`,
+                                    lengthCm: defaultLen,
+                                    qty: 1,
+                                  };
+                                  updateEntries([...entries, newEntry]);
+                                  setMinimizedPartitionMaps((prev) => ({
+                                    ...prev,
+                                    [cfg.id]: false,
+                                  }));
+                                }}
+                                className="px-2 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 border border-cyan-500/40 text-[11px] font-bold flex items-center gap-1"
                               >
-                                {isPriceEditLocked ? (
-                                  <Lock className="h-3 w-3 text-slate-500" />
+                                <Plus className="h-3 w-3" />
+                                <span>Add</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setMinimizedPartitionMaps((prev) => ({
+                                    ...prev,
+                                    [cfg.id]: !isMin,
+                                  }))
+                                }
+                                className="px-2 py-1 rounded-lg bg-slate-900 text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold flex items-center gap-1"
+                                title={isMin ? `Expand ${cfg.label} List` : `Minimize ${cfg.label} List`}
+                              >
+                                {isMin ? (
+                                  <>
+                                    <Maximize2 className="h-3 w-3 text-cyan-400" />
+                                    <span>Expand</span>
+                                  </>
                                 ) : (
-                                  <Unlock className="h-3 w-3 text-amber-400" />
+                                  <>
+                                    <Minimize2 className="h-3 w-3 text-indigo-400" />
+                                    <span>Minimize</span>
+                                  </>
                                 )}
                               </button>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleAccessoryQtyChange(acc.id as StandardAccessoryKey, -1)}
-                              className="h-6 w-6 rounded bg-slate-800 text-slate-300 hover:bg-slate-700 flex items-center justify-center font-bold"
-                            >
-                              -
-                            </button>
-                            <span className="w-5 text-center font-mono font-bold text-cyan-400">
-                              {qty}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleAccessoryQtyChange(acc.id as StandardAccessoryKey, 1)}
-                              className="h-6 w-6 rounded bg-slate-800 text-slate-300 hover:bg-slate-700 flex items-center justify-center font-bold"
-                            >
-                              +
-                            </button>
-                          </div>
+                          {isMin ? (
+                            <div className="flex items-center justify-between p-2 rounded-lg bg-slate-900 border border-slate-800 text-xs">
+                              <div className="text-[11px] text-slate-300">
+                                {entries.length === 0 ? (
+                                  <span className="text-slate-500 italic">No {cfg.label} added</span>
+                                ) : (
+                                  <span>
+                                    <strong className="text-cyan-300">
+                                      {entries.length} Configured:
+                                    </strong>{' '}
+                                    {entries.map((p) => `${p.lengthCm}cm (×${p.qty})`).join(', ')}
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setMinimizedPartitionMaps((prev) => ({
+                                    ...prev,
+                                    [cfg.id]: false,
+                                  }))
+                                }
+                                className="text-[10px] text-cyan-400 hover:underline font-semibold"
+                              >
+                                Edit / View
+                              </button>
+                            </div>
+                          ) : entries.length === 0 ? (
+                            <div className="text-[11px] text-slate-500 italic py-1 text-center bg-slate-900/40 rounded-lg">
+                              No {cfg.label} added. Click &quot;+ Add&quot; to specify custom lengths (e.g. 80cm, 60cm, 45cm).
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              {entries.map((bp, idx) => {
+                                const unitPrice = bp.lengthCm * ratePerCm;
+                                const itemTotal = unitPrice * bp.qty;
+                                return (
+                                  <div
+                                    key={bp.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 text-xs"
+                                  >
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-[10px] font-bold text-slate-500 font-mono">
+                                        #{idx + 1}
+                                      </span>
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-[11px] text-slate-300 font-medium">
+                                          Length:
+                                        </span>
+                                        <input
+                                          type="number"
+                                          min={10}
+                                          max={400}
+                                          value={bp.lengthCm}
+                                          onChange={(e) => {
+                                            const val = Math.max(1, Number(e.target.value));
+                                            updateEntries(
+                                              entries.map((item) =>
+                                                item.id === bp.id ? { ...item, lengthCm: val } : item
+                                              )
+                                            );
+                                          }}
+                                          className="w-16 rounded bg-slate-950 border border-slate-700 px-2 py-0.5 text-center text-xs font-mono font-bold text-cyan-300 focus:outline-none focus:border-cyan-500"
+                                        />
+                                        <span className="text-[11px] text-slate-400 font-mono">cm</span>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-3">
+                                      <span className="text-[11px] text-emerald-400 font-mono font-bold">
+                                        ₹{itemTotal}
+                                        <span className="text-[9px] text-slate-500 font-normal block">
+                                          (@ ₹{unitPrice}/unit)
+                                        </span>
+                                      </span>
+
+                                      <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            updateEntries(
+                                              entries
+                                                .map((item) =>
+                                                  item.id === bp.id
+                                                    ? { ...item, qty: item.qty - 1 }
+                                                    : item
+                                                )
+                                                .filter((item) => item.qty > 0)
+                                            )
+                                          }
+                                          className="h-5 w-5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700 flex items-center justify-center font-bold text-xs"
+                                        >
+                                          -
+                                        </button>
+                                        <span className="w-5 text-center font-mono font-bold text-cyan-400 text-xs">
+                                          {bp.qty}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            updateEntries(
+                                              entries.map((item) =>
+                                                item.id === bp.id
+                                                  ? { ...item, qty: item.qty + 1 }
+                                                  : item
+                                              )
+                                            )
+                                          }
+                                          className="h-5 w-5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700 flex items-center justify-center font-bold text-xs"
+                                        >
+                                          +
+                                        </button>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateEntries(
+                                            entries.filter((item) => item.id !== bp.id)
+                                          )
+                                        }
+                                        className="text-slate-500 hover:text-rose-400 p-1"
+                                        title={`Remove this ${cfg.label} length`}
+                                      >
+                                        ✕
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -2364,6 +3264,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
               </div>
             </div>
           </div>
+          )}
 
         </form>
       )}

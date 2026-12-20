@@ -20,16 +20,22 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { usePriceMaster } from '../context/PriceMasterContext';
 import {
   appendAuditLog,
+  approveOrderReward,
   approveRewardClaimRequest,
   canUserAccessRecord,
+  computeOrderBasePrice,
+  createAutoPurchaseReturnFromSaleReturn,
   getActiveFirm,
   getActiveUser,
   isAdminUser,
+  rejectOrderReward,
   rejectRewardClaimRequest,
   saveErpState,
   submitRewardClaimRequest,
+  updateOrderRewardApproval,
 } from '../lib/erpStore';
 import type {
   ErpEnquiry,
@@ -48,7 +54,7 @@ interface SalesPerformanceModuleProps {
   onChangeErpState: (next: ErpState) => void;
   firmEstimations: SavedEstimationRecord[];
   firmSaleOrders: SavedSaleOrderRecord[];
-  initialSubView?: 'overview' | 'comparison' | 'charts' | 'targets' | 'claim_requests';
+  initialSubView?: 'overview' | 'comparison' | 'charts' | 'targets' | 'claim_requests' | 'advance_verification' | 'sale_return_verification';
   onToast: (msg: string) => void;
 }
 
@@ -149,9 +155,12 @@ interface StaffMetrics {
   commissionReward: number;
   bonusUnlocked: number;
   totalReward: number;
+  pendingApprovalReward: number;
+  lockedUnpaidReward: number;
   claimedReward: number;
   pendingClaimReward: number;
   availableReward: number;
+  rewardDeficit: number;
 }
 
 const ENQUIRY_STATUS_LABELS: Record<ErpEnquiryStatus, { label: string; cls: string }> = {
@@ -175,6 +184,11 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
   const activeFirm = getActiveFirm(erpState);
   const activeUser = getActiveUser(erpState);
   const isAdmin = isAdminUser(activeUser);
+  const canViewAllStaff = isAdmin || activeUser.role === 'Owner';
+  const { saveSaleOrderToDb } = usePriceMaster();
+  const isOrderAdvancePending = (o: SavedSaleOrderRecord) =>
+    o.advanceVerificationStatus === 'pending' ||
+    (o.paymentHistory || []).some((p) => p.verificationStatus === 'pending');
 
   // Filters
   const [datePreset, setDatePreset] = useState<DatePreset>('this_month');
@@ -187,7 +201,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
   const [sortBy, setSortBy] = useState<SortMetric>('sales');
   const [targetMonth, setTargetMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
   const [activeSubView, setActiveSubView] = useState<
-    'overview' | 'comparison' | 'charts' | 'targets' | 'claim_requests' | 'enquiries'
+    'overview' | 'comparison' | 'charts' | 'targets' | 'claim_requests' | 'advance_verification' | 'sale_return_verification' | 'enquiries'
   >(() => initialSubView || 'overview');
 
   useEffect(() => {
@@ -200,6 +214,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
   const [rewardPctDrafts, setRewardPctDrafts] = useState<Record<string, string>>({});
   const [bonusDrafts, setBonusDrafts] = useState<Record<string, string>>({});
   const [showRewardDetails, setShowRewardDetails] = useState(false);
+  const [showAwaitingPaymentModal, setShowAwaitingPaymentModal] = useState(false);
 
   // Reward Claim Request UI state
   const [showClaimModal, setShowClaimModal] = useState(false);
@@ -213,6 +228,22 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
   const [approveNoteInput, setApproveNoteInput] = useState('');
   const [rejectingClaim, setRejectingClaim] = useState<ErpRewardClaim | null>(null);
   const [rejectReasonInput, setRejectReasonInput] = useState('');
+  const [orderRewardActionModal, setOrderRewardActionModal] = useState<{
+    mode: 'approve' | 'reject' | 'edit';
+    orderId: string;
+    orderNo: string;
+    staffId: string;
+    staffName: string;
+    client: string;
+    baseTotal: number;
+    saleTotal: number;
+    marginEarned: number;
+    rewardAmount: number;
+    editTargetStatus?: 'APPROVED' | 'REJECTED';
+  } | null>(null);
+  const [orderRewardDoubleChecked, setOrderRewardDoubleChecked] = useState(false);
+  const [orderRewardRejectReason, setOrderRewardRejectReason] = useState('');
+  const [orderApprovalSection, setOrderApprovalSection] = useState<'PENDING' | 'APPROVED' | 'REJECTED'>('PENDING');
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfTargetUserId, setPdfTargetUserId] = useState<string | null>(null);
 
@@ -229,20 +260,125 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
     lostReason: '',
   });
 
-  // Strict RBAC scope: Sales Executive can NEVER view another user
-  const effectiveStaffId = isAdmin ? selectedStaffId : activeUser.id;
+  // Strict RBAC scope: Sales Executive can NEVER view another user; Admin & Owner can view all staff
+  const effectiveStaffId = canViewAllStaff ? selectedStaffId : activeUser.id;
   const dateRange = useMemo(
     () => getPresetDateRange(datePreset, customFrom, customTo),
     [datePreset, customFrom, customTo]
   );
 
-  // Sales team users (Sales + Admin + Manager who may create quotes/orders)
+  const allAdvanceOrders = useMemo(() => {
+    const selectedStaffUser =
+      effectiveStaffId !== 'ALL'
+        ? erpState.users.find((u) => u.id === effectiveStaffId)
+        : undefined;
+    return firmSaleOrders.filter((o) => {
+      const hasAdv = Number(o.advancePaid) > 0 || o.advanceVerificationStatus === 'rejected';
+      if (!hasAdv) return false;
+      if (effectiveStaffId === 'ALL') return true;
+      if (o.owner_id === effectiveStaffId) return true;
+      if (selectedStaffUser) {
+        if (o.advanceReportedBy === selectedStaffUser.name) return true;
+        if ((o.paymentHistory || []).some((p) => p.enteredBy === selectedStaffUser.name)) {
+          return true;
+        }
+      }
+      return false;
+    });
+  }, [firmSaleOrders, effectiveStaffId, erpState.users]);
+
+  const verifiedSaleReturns = useMemo(
+    () =>
+      (erpState.saleEntries || []).filter(
+        (e) =>
+          e.firmId === erpState.activeFirmId &&
+          e.kind === 'sale_return' &&
+          e.returnVerificationStatus !== 'pending' &&
+          e.returnVerificationStatus !== 'rejected'
+      ),
+    [erpState.saleEntries, erpState.activeFirmId]
+  );
+
+  const firmSaleReturnsAll = useMemo(
+    () =>
+      (erpState.saleEntries || []).filter(
+        (e) => e.firmId === erpState.activeFirmId && e.kind === 'sale_return'
+      ),
+    [erpState.saleEntries, erpState.activeFirmId]
+  );
+
+  const pendingSaleReturnsCount = useMemo(
+    () => firmSaleReturnsAll.filter((e) => e.returnVerificationStatus === 'pending').length,
+    [firmSaleReturnsAll]
+  );
+
+  const computeOrderAfterVerifiedReturns = (ord: SavedSaleOrderRecord) => {
+    const orderReturns = verifiedSaleReturns.filter(
+      (r) =>
+        (r.sourceOrderId && r.sourceOrderId === ord.id) ||
+        (r.sourceOrderNo &&
+          ord.orderNo &&
+          r.sourceOrderNo.trim().toLowerCase() === ord.orderNo.trim().toLowerCase())
+    );
+    const totalReturnAmt = orderReturns.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+
+    let grossOrderMargin = 0;
+    const returnedQtyByName = new Map<string, number>();
+    let hasItemBreakdown = false;
+    for (const r of orderReturns) {
+      for (const ri of r.returnedItems || []) {
+        hasItemBreakdown = true;
+        const k = (ri.itemName || '').trim().toLowerCase();
+        returnedQtyByName.set(k, (returnedQtyByName.get(k) || 0) + (Number(ri.returnQty) || 0));
+      }
+    }
+
+    const rawOrderGrand = Number(ord.grandTotal) || 0;
+    const ratio =
+      !hasItemBreakdown && totalReturnAmt > 0 && rawOrderGrand > 0
+        ? Math.max(0, (rawOrderGrand - totalReturnAmt) / rawOrderGrand)
+        : 1;
+
+    for (const it of ord.items || []) {
+      const soldQty = Number(it.qty) || 0;
+      const k = (it.name || '').trim().toLowerCase();
+      const retQty = hasItemBreakdown ? returnedQtyByName.get(k) || 0 : 0;
+      const effectiveQty = hasItemBreakdown
+        ? Math.max(0, soldQty - retQty)
+        : soldQty * ratio;
+      const sellPrice = Number(it.price) || 0;
+      let unitMargin = 0;
+      if (it.basePrice !== undefined && Number(it.basePrice) > 0) {
+        unitMargin = Math.max(0, sellPrice - Number(it.basePrice));
+      } else if (it.marginAmount !== undefined && Number(it.marginAmount) > 0) {
+        unitMargin = Number(it.marginAmount);
+      } else if (it.marginPct !== undefined && Number(it.marginPct) > 0) {
+        const pct = Math.min(99.99, Number(it.marginPct));
+        unitMargin = Math.max(0, sellPrice - sellPrice * ((100 - pct) / 100));
+      }
+      grossOrderMargin += unitMargin * effectiveQty;
+    }
+
+    const orderGrand = Math.max(0, Number((rawOrderGrand - totalReturnAmt).toFixed(2)));
+    const orderDiscount = (Number(ord.totalItemDiscount) || 0) + (Number(ord.discountAmt) || 0);
+    const scaledDiscount =
+      rawOrderGrand > 0 ? orderDiscount * (orderGrand / rawOrderGrand) : orderDiscount;
+    const netOrderMargin = Number(Math.max(0, grossOrderMargin - scaledDiscount).toFixed(2));
+    return { netOrderMargin, orderGrand, totalReturnAmt };
+  };
+
+  const pendingAdvanceOrders = useMemo(
+    () => allAdvanceOrders.filter((o) => isOrderAdvancePending(o)),
+    [allAdvanceOrders]
+  );
+
+  // Sales team users (Sales + Admin + Owner + Manager who may create quotes/orders)
   const salesTeamUsers = useMemo(
     () =>
-      isAdmin
+      canViewAllStaff
         ? erpState.users
         : erpState.users.filter((u) => u.id === activeUser.id),
-    [erpState.users, isAdmin, activeUser.id]
+    [erpState.users, canViewAllStaff, activeUser.id]
   );
 
   const activeSalesExecutivesCount = useMemo(
@@ -361,32 +497,62 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
     const targetAchievementPct =
       targetAmount > 0 ? Math.min(999, (achievedAmount / targetAmount) * 100) : 0;
 
-    // Extra Margin Earned above Base Rate (e.g. W3 base 9430 sold at +5% margin = 9926.32 -> margin 496.32 -> 40% share = 198.53)
+    // Extra Margin Earned above Base Rate — ANTI-MANIPULATION GATE:
+    // Only Sale Orders explicitly APPROVED by Admin credit into the Rewards Wallet!
+    const approvalsMap = erpState.orderRewardApprovals || {};
     let totalMarginEarned = 0;
+    let approvedSalesTotal = 0;
+    let claimableMarginEarned = 0;
+    let claimableSalesTotal = 0;
+    let pendingApprovalReward = 0;
+
     for (const ord of monthOrders) {
-      let grossOrderMargin = 0;
-      for (const it of ord.items || []) {
-        const qty = Number(it.qty) || 0;
-        const sellPrice = Number(it.price) || 0;
-        let unitMargin = 0;
-        if (it.basePrice !== undefined && Number(it.basePrice) > 0) {
-          unitMargin = Math.max(0, sellPrice - Number(it.basePrice));
-        } else if (it.marginAmount !== undefined && Number(it.marginAmount) > 0) {
-          unitMargin = Number(it.marginAmount);
-        } else if (it.marginPct !== undefined && Number(it.marginPct) > 0) {
-          const pct = Math.min(99.99, Number(it.marginPct));
-          unitMargin = Math.max(0, sellPrice - sellPrice * ((100 - pct) / 100));
+      const { netOrderMargin, orderGrand } = computeOrderAfterVerifiedReturns(ord);
+      const approval = approvalsMap[ord.id];
+      const isFullPaymentReceived =
+        (Number(ord.balanceDue) || 0) <= 0 && (Number(ord.advancePaid) || 0) >= orderGrand;
+      const isPaymentVerified =
+        !isOrderAdvancePending(ord) && ord.advanceVerificationStatus !== 'rejected';
+      const isOrderPaidAndVerified = isFullPaymentReceived && isPaymentVerified;
+
+      if (approval?.status === 'APPROVED') {
+        // Approved by Admin -> shown in Earned Rewards immediately
+        totalMarginEarned += netOrderMargin;
+        approvedSalesTotal += orderGrand;
+        // Claimable ONLY after full payment is received & verified by Admin
+        if (isOrderPaidAndVerified) {
+          claimableMarginEarned += netOrderMargin;
+          claimableSalesTotal += orderGrand;
         }
-        grossOrderMargin += unitMargin * qty;
+      } else if (approval?.status === 'REJECTED') {
+        // Rejected by Admin -> ₹0 reward
+      } else {
+        // Pending Admin approval
+        const estMarginRew = (netOrderMargin * marginRewardSharePct) / 100;
+        const estCommRew = (orderGrand * rewardPercent) / 100;
+        pendingApprovalReward += estMarginRew + estCommRew;
       }
-      const orderDiscount = (Number(ord.totalItemDiscount) || 0) + (Number(ord.discountAmt) || 0);
-      totalMarginEarned += Math.max(0, grossOrderMargin - orderDiscount);
     }
     totalMarginEarned = Number(totalMarginEarned.toFixed(2));
+    claimableMarginEarned = Number(claimableMarginEarned.toFixed(2));
+    pendingApprovalReward = Number(pendingApprovalReward.toFixed(2));
     const marginReward = Number(((totalMarginEarned * marginRewardSharePct) / 100).toFixed(2));
-    const commissionReward = Number(((achievedAmount * rewardPercent) / 100).toFixed(2));
-    const bonusUnlocked = targetAmount > 0 && achievedAmount >= targetAmount ? targetBonus : 0;
+    const commissionReward = Number(((approvedSalesTotal * rewardPercent) / 100).toFixed(2));
+    const bonusUnlocked = targetAmount > 0 && approvedSalesTotal >= targetAmount ? targetBonus : 0;
     const totalReward = Number((marginReward + commissionReward + bonusUnlocked).toFixed(2));
+
+    const claimableMarginReward = Number(
+      ((claimableMarginEarned * marginRewardSharePct) / 100).toFixed(2)
+    );
+    const claimableCommissionReward = Number(
+      ((claimableSalesTotal * rewardPercent) / 100).toFixed(2)
+    );
+    const claimableBonusUnlocked =
+      targetAmount > 0 && claimableSalesTotal >= targetAmount ? targetBonus : 0;
+    const claimableTotalReward = Number(
+      (claimableMarginReward + claimableCommissionReward + claimableBonusUnlocked).toFixed(2)
+    );
+    const lockedUnpaidReward = Number(Math.max(0, totalReward - claimableTotalReward).toFixed(2));
 
     // Unified Reward Wallet deduction from APPROVED claims in reward_claims
     const userClaims = (erpState.rewardClaims || []).filter(
@@ -404,7 +570,9 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
         .reduce((s, c) => s + (Number(c.claim_amount) || 0), 0)
         .toFixed(2)
     );
-    const availableReward = Number(Math.max(0, totalReward - claimedReward).toFixed(2));
+    const netRewardBalance = Number((claimableTotalReward - claimedReward).toFixed(2));
+    const availableReward = Number(Math.max(0, netRewardBalance).toFixed(2));
+    const rewardDeficit = Number(Math.max(0, -netRewardBalance).toFixed(2));
 
     return {
       user,
@@ -432,9 +600,12 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
       commissionReward,
       bonusUnlocked,
       totalReward,
+      pendingApprovalReward,
+      lockedUnpaidReward,
       claimedReward,
       pendingClaimReward,
       availableReward,
+      rewardDeficit,
     };
   };
 
@@ -448,7 +619,103 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
       if (sortBy === 'orders') return b.ordersCount - a.ordersCount;
       return b.ordersValue - a.ordersValue;
     });
-  }, [salesTeamUsers, firmEnquiries, firmEstimations, firmSaleOrders, dateRange, monthTargetsMap, targetMonth, sortBy, erpState.rewardClaims]);
+  }, [salesTeamUsers, firmEnquiries, firmEstimations, firmSaleOrders, dateRange, monthTargetsMap, targetMonth, sortBy, erpState.rewardClaims, erpState.orderRewardApprovals, verifiedSaleReturns]);
+
+  // Order-Level Reward Approval Queue (Admin verifies every Sale Order before reward credits!)
+  const orderRewardQueue = useMemo(() => {
+    const approvalsMap = erpState.orderRewardApprovals || {};
+    const list: Array<{
+      order: SavedSaleOrderRecord;
+      staffId: string;
+      staffName: string;
+      baseTotal: number;
+      marginEarned: number;
+      calculatedReward: number;
+      status: 'PENDING' | 'APPROVED' | 'REJECTED';
+      reviewedByName?: string;
+      note?: string;
+    }> = [];
+
+    for (const ord of firmSaleOrders) {
+      if (!isAdmin && ord.owner_id !== activeUser.id) continue;
+      const staffUser =
+        salesTeamUsers.find((u) => u.id === ord.owner_id) ||
+        erpState.users.find((u) => u.id === ord.owner_id);
+      const staffId = ord.owner_id || activeUser.id;
+      const staffName = ord.owner_name || staffUser?.name || 'Sales Staff';
+      const cfg = monthTargetsMap[staffId] || {
+        targetAmount: 0,
+        marginRewardSharePct: 40,
+        rewardPercent: 0,
+        targetBonus: 0,
+      };
+
+      let grossOrderMargin = 0;
+      const { netOrderMargin: marginEarned, orderGrand } = computeOrderAfterVerifiedReturns(ord);
+      const calculatedReward = Number(
+        (
+          (marginEarned * cfg.marginRewardSharePct) / 100 +
+          (orderGrand * cfg.rewardPercent) / 100
+        ).toFixed(2)
+      );
+      if (calculatedReward <= 0) continue;
+
+      const approval = approvalsMap[ord.id];
+      list.push({
+        order: ord,
+        staffId,
+        staffName,
+        baseTotal: computeOrderBasePrice(ord),
+        marginEarned,
+        calculatedReward,
+        status: approval?.status || 'PENDING',
+        reviewedByName: approval?.reviewedByName,
+        note: approval?.note,
+      });
+    }
+
+    return list.sort((a, b) => {
+      if (a.status === 'PENDING' && b.status !== 'PENDING') return -1;
+      if (b.status === 'PENDING' && a.status !== 'PENDING') return 1;
+      return (b.order.orderDate || b.order.createdAt).localeCompare(
+        a.order.orderDate || a.order.createdAt
+      );
+    });
+  }, [firmSaleOrders, erpState.orderRewardApprovals, erpState.users, salesTeamUsers, monthTargetsMap, isAdmin, activeUser.id]);
+
+  const pendingOrderRewardsCount = useMemo(
+    () => orderRewardQueue.filter((item) => item.status === 'PENDING').length,
+    [orderRewardQueue]
+  );
+
+  const approvedOrderPaymentRows = useMemo(() => {
+    return orderRewardQueue
+      .filter(
+        (item) =>
+          item.status === 'APPROVED' &&
+          (item.order.orderDate || item.order.createdAt || '').slice(0, 7) === targetMonth &&
+          (effectiveStaffId === 'ALL' || item.staffId === effectiveStaffId)
+      )
+      .map((item) => {
+        const ord = item.order;
+        const orderGrand = Number(ord.grandTotal) || 0;
+        const paidAmt = Number(ord.advancePaid) || 0;
+        const balanceDue = Math.max(0, Number(ord.balanceDue) || 0);
+        const isFullPaymentReceived = balanceDue <= 0 && paidAmt >= orderGrand;
+        const isPaymentVerified =
+          !isOrderAdvancePending(ord) && ord.advanceVerificationStatus !== 'rejected';
+        const isClaimable = isFullPaymentReceived && isPaymentVerified;
+        return {
+          ...item,
+          orderGrand,
+          paidAmt,
+          balanceDue,
+          isFullPaymentReceived,
+          isPaymentVerified,
+          isClaimable,
+        };
+      });
+  }, [orderRewardQueue, targetMonth, effectiveStaffId]);
 
   // RBAC-isolated Reward Claim Requests
   const visibleClaims = useMemo(() => {
@@ -473,6 +740,13 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
     const avail = myMetrics?.availableReward || 0;
     const pending = myMetrics?.pendingClaimReward || 0;
     const maxClaimable = Math.max(0, Number((avail - pending).toFixed(2)));
+    if (
+      maxClaimable <= 0 &&
+      ((myMetrics?.lockedUnpaidReward || 0) > 0 || (myMetrics?.pendingApprovalReward || 0) > 0)
+    ) {
+      onToast('Rewards unlock for claiming only after full payment is received and verified by Admin.');
+      return;
+    }
     setClaimAmountInput(maxClaimable > 0 ? String(maxClaimable) : '');
     setClaimMessageInput('');
     setShowRewardDetails(false);
@@ -582,9 +856,12 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
     const commissionReward = rows.reduce((s, r) => s + r.commissionReward, 0);
     const bonusUnlocked = rows.reduce((s, r) => s + r.bonusUnlocked, 0);
     const totalReward = rows.reduce((s, r) => s + r.totalReward, 0);
+    const pendingApprovalReward = rows.reduce((s, r) => s + r.pendingApprovalReward, 0);
+    const lockedUnpaidReward = rows.reduce((s, r) => s + r.lockedUnpaidReward, 0);
     const claimedReward = rows.reduce((s, r) => s + r.claimedReward, 0);
     const pendingClaimReward = rows.reduce((s, r) => s + r.pendingClaimReward, 0);
     const availableReward = rows.reduce((s, r) => s + r.availableReward, 0);
+    const rewardDeficit = rows.reduce((s, r) => s + r.rewardDeficit, 0);
     const base = Math.max(enquiriesReceived, estimationsCount);
     const conversionRate = base > 0 ? Math.min(100, (ordersCount / base) * 100) : 0;
 
@@ -610,9 +887,12 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
       commissionReward,
       bonusUnlocked,
       totalReward,
+      pendingApprovalReward,
+      lockedUnpaidReward,
       claimedReward,
       pendingClaimReward,
       availableReward,
+      rewardDeficit,
     };
   }, [staffMetricsList, effectiveStaffId]);
 
@@ -1073,7 +1353,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
           {/* Staff Scope Selector (Admin only; Sales locked to self) */}
           <div className="flex items-center gap-2 text-xs">
             <Filter className="h-3.5 w-3.5 text-slate-400" />
-            {isAdmin ? (
+            {canViewAllStaff ? (
               <select
                 value={selectedStaffId}
                 onChange={(e) => setSelectedStaffId(e.target.value)}
@@ -1098,8 +1378,8 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
         <div className="flex flex-wrap items-center gap-2 pt-2">
           {(
             [
-              { id: 'overview', label: isAdmin ? 'Dashboard & KPIs' : 'My Performance' },
-              ...(isAdmin ? [{ id: 'comparison' as const, label: 'Team Comparison' }] : []),
+              { id: 'overview', label: canViewAllStaff ? 'Dashboard & KPIs' : 'My Performance' },
+              ...(canViewAllStaff ? [{ id: 'comparison' as const, label: 'Team Comparison' }] : []),
               { id: 'charts', label: 'Charts & Funnels' },
               { id: 'targets', label: 'Sales Targets & Rewards' },
               {
@@ -1108,6 +1388,26 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                   ? `Reward Claim Requests${pendingClaimsCount > 0 ? ` (${pendingClaimsCount})` : ''}`
                   : `My Rewards History (${visibleClaims.length})`,
               },
+              ...(isAdmin
+                ? [
+                    {
+                      id: 'advance_verification' as const,
+                      label: `Advance Payment Verification${
+                        pendingAdvanceOrders.length > 0
+                          ? ` (${pendingAdvanceOrders.length})`
+                          : ''
+                      }`,
+                    },
+                    {
+                      id: 'sale_return_verification' as const,
+                      label: `Sale Return Verification${
+                        pendingSaleReturnsCount > 0
+                          ? ` (${pendingSaleReturnsCount})`
+                          : ''
+                      }`,
+                    },
+                  ]
+                : []),
             ] as Array<{ id: typeof activeSubView; label: string }>
           ).map((tab) => (
             <button
@@ -1130,8 +1430,8 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
       {activeSubView === 'overview' && (
         <div className="space-y-5">
           {/* Clean Core Sales KPI Cards */}
-          <div className={`grid grid-cols-2 sm:grid-cols-3 ${isAdmin && effectiveStaffId === 'ALL' ? 'lg:grid-cols-6' : 'lg:grid-cols-5'} gap-3.5`}>
-            {isAdmin && effectiveStaffId === 'ALL' && (
+          <div className={`grid grid-cols-2 sm:grid-cols-3 ${canViewAllStaff && effectiveStaffId === 'ALL' ? 'lg:grid-cols-6' : 'lg:grid-cols-5'} gap-3.5`}>
+            {canViewAllStaff && effectiveStaffId === 'ALL' && (
               <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
                 <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
                   <span>Active Sales Execs</span>
@@ -1326,8 +1626,8 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
         </div>
       )}
 
-      {/* ==================== SECTION C: ADMIN-ONLY TEAM COMPARISON ==================== */}
-      {activeSubView === 'comparison' && isAdmin && (
+      {/* ==================== SECTION C: ADMIN & OWNER TEAM COMPARISON ==================== */}
+      {activeSubView === 'comparison' && canViewAllStaff && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -1821,6 +2121,243 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
               </div>
             </div>
 
+            {/* ORDER REWARD VERIFICATION QUEUE (SEPARATE PENDING / APPROVED / REJECTED SECTIONS + ADMIN EDIT) */}
+            {(() => {
+              const pendingOrders = orderRewardQueue.filter((i) => i.status === 'PENDING');
+              const approvedOrders = orderRewardQueue.filter((i) => i.status === 'APPROVED');
+              const rejectedOrders = orderRewardQueue.filter((i) => i.status === 'REJECTED');
+              const activeSectionRows =
+                orderApprovalSection === 'PENDING'
+                  ? pendingOrders
+                  : orderApprovalSection === 'APPROVED'
+                  ? approvedOrders
+                  : rejectedOrders;
+
+              return (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-indigo-50/70 to-fuchsia-50/60">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 m-0 flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-indigo-600" />
+                    <span>
+                      {isAdmin
+                        ? `Order Reward Approvals (${pendingOrders.length} Pending)`
+                        : `My Order Reward Approvals (${pendingOrders.length} Pending)`}
+                    </span>
+                  </h3>
+                  <p className="text-xs text-slate-600 m-0 mt-0.5">
+                    {isAdmin
+                      ? 'Anti-manipulation gate: Approved & Rejected orders move into their own separate sections with Admin Edit.'
+                      : 'Your earned order rewards credit into your Rewards Wallet once Admin verifies & approves each Sale Order.'}
+                  </p>
+                </div>
+
+                {/* Separate Section Switcher: Pending | Approved | Rejected */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setOrderApprovalSection('PENDING')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      orderApprovalSection === 'PENDING'
+                        ? 'bg-amber-500 text-white shadow-xs'
+                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-amber-50'
+                    }`}
+                  >
+                    Pending ({pendingOrders.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrderApprovalSection('APPROVED')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      orderApprovalSection === 'APPROVED'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-emerald-50'
+                    }`}
+                  >
+                    Approved ({approvedOrders.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrderApprovalSection('REJECTED')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      orderApprovalSection === 'REJECTED'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-rose-50'
+                    }`}
+                  >
+                    Rejected ({rejectedOrders.length})
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                    <tr>
+                      <th className="px-4 py-2.5">Order / Date</th>
+                      <th className="px-4 py-2.5">Sales Staff</th>
+                      <th className="px-4 py-2.5">Client</th>
+                      <th className="px-4 py-2.5 text-right">Base Cost</th>
+                      <th className="px-4 py-2.5 text-right">Sale Total</th>
+                      <th className="px-4 py-2.5 text-right">Margin</th>
+                      <th className="px-4 py-2.5 text-right">Reward (₹)</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      {isAdmin && <th className="px-4 py-2.5 text-right">Admin Action</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {activeSectionRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={isAdmin ? 9 : 8} className="px-4 py-6 text-center text-slate-400">
+                          {orderApprovalSection === 'PENDING'
+                            ? 'No pending Sale Orders waiting for reward verification.'
+                            : orderApprovalSection === 'APPROVED'
+                            ? 'No approved Sale Order rewards yet.'
+                            : 'No rejected Sale Order rewards.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      activeSectionRows.map((item) => {
+                        const isSuspicious = item.calculatedReward >= 25000;
+                        return (
+                          <tr key={item.order.id} className="hover:bg-slate-50/70">
+                            <td className="px-4 py-2.5">
+                              <div className="font-mono font-bold text-slate-900">{item.order.orderNo}</div>
+                              <div className="text-[10px] font-mono text-slate-500">{item.order.orderDate}</div>
+                            </td>
+                            <td className="px-4 py-2.5 font-bold text-slate-800">{item.staffName}</td>
+                            <td className="px-4 py-2.5 text-slate-700">{item.order.client || 'Walk-in Client'}</td>
+                            <td className="px-4 py-2.5 text-right font-mono text-slate-600">
+                              ₹{fmtINR(item.baseTotal)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono font-bold text-slate-900">
+                              ₹{fmtINR(item.order.grandTotal)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-emerald-700">
+                              +₹{fmtINR(item.marginEarned)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono font-black text-fuchsia-700">
+                              <div>₹{fmtINR(item.calculatedReward)}</div>
+                              {isSuspicious && item.status === 'PENDING' && (
+                                <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[9px] font-extrabold">
+                                  ⚠ Verify High Value
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              {item.status === 'APPROVED' ? (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                                  Approved
+                                </span>
+                              ) : item.status === 'REJECTED' ? (
+                                <div>
+                                  <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
+                                    Rejected
+                                  </span>
+                                  {item.note && (
+                                    <div className="text-[10px] text-rose-600 mt-0.5 max-w-[140px] truncate">
+                                      {item.note}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                  Pending Approval
+                                </span>
+                              )}
+                            </td>
+                            {isAdmin && (
+                              <td className="px-4 py-2.5 text-right">
+                                {item.status === 'PENDING' ? (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOrderRewardDoubleChecked(false);
+                                        setOrderRewardRejectReason('');
+                                        setOrderRewardActionModal({
+                                          mode: 'approve',
+                                          orderId: item.order.id,
+                                          orderNo: item.order.orderNo,
+                                          staffId: item.staffId,
+                                          staffName: item.staffName,
+                                          client: item.order.client || 'Walk-in Client',
+                                          baseTotal: item.baseTotal,
+                                          saleTotal: Number(item.order.grandTotal) || 0,
+                                          marginEarned: item.marginEarned,
+                                          rewardAmount: item.calculatedReward,
+                                        });
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                                    >
+                                      Approve
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOrderRewardDoubleChecked(false);
+                                        setOrderRewardRejectReason('');
+                                        setOrderRewardActionModal({
+                                          mode: 'reject',
+                                          orderId: item.order.id,
+                                          orderNo: item.order.orderNo,
+                                          staffId: item.staffId,
+                                          staffName: item.staffName,
+                                          client: item.order.client || 'Walk-in Client',
+                                          baseTotal: item.baseTotal,
+                                          saleTotal: Number(item.order.grandTotal) || 0,
+                                          marginEarned: item.marginEarned,
+                                          rewardAmount: item.calculatedReward,
+                                        });
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold"
+                                    >
+                                      Reject
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="inline-flex items-center gap-2">
+                                    <span className="text-[10px] text-slate-400 font-semibold">
+                                      By {item.reviewedByName || 'Admin'}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOrderRewardDoubleChecked(false);
+                                        setOrderRewardRejectReason(item.note || '');
+                                        setOrderRewardActionModal({
+                                          mode: 'edit',
+                                          orderId: item.order.id,
+                                          orderNo: item.order.orderNo,
+                                          staffId: item.staffId,
+                                          staffName: item.staffName,
+                                          client: item.order.client || 'Walk-in Client',
+                                          baseTotal: item.baseTotal,
+                                          saleTotal: Number(item.order.grandTotal) || 0,
+                                          marginEarned: item.marginEarned,
+                                          rewardAmount: item.calculatedReward,
+                                          editTargetStatus: item.status === 'APPROVED' ? 'REJECTED' : 'APPROVED',
+                                        });
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[11px] font-bold"
+                                    >
+                                      Edit
+                                    </button>
+                                  </div>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+              );
+            })()}
+
             {/* Table Card */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
@@ -1865,6 +2402,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                     <tr>
                       <th className="px-4 py-3">Staff Name</th>
+                      <th className="px-3 py-3">Linked Approved Orders (All Details)</th>
                       <th className="px-3 py-3 text-right">Claim Amount</th>
                       <th className="px-3 py-3 text-right">Available Balance</th>
                       <th className="px-3 py-3">Request Date</th>
@@ -1878,7 +2416,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                   <tbody className="divide-y divide-slate-100">
                     {filteredClaims.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                        <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
                           No reward claim requests found.
                         </td>
                       </tr>
@@ -1890,14 +2428,53 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                         const liveBal = staffLive
                           ? staffLive.availableReward
                           : claim.available_balance;
+                        const linkedApprovedOrders = orderRewardQueue.filter(
+                          (i) => i.staffId === claim.staff_id && i.status === 'APPROVED'
+                        );
 
                         return (
-                          <tr key={claim.id} className="hover:bg-slate-50">
+                          <tr key={claim.id} className="hover:bg-slate-50 align-top">
                             <td className="px-4 py-3">
                               <div className="font-bold text-slate-900">{claim.staff_name}</div>
                               <div className="text-[10px] font-mono text-slate-400">
                                 {claim.staff_id}
                               </div>
+                            </td>
+                            <td className="px-3 py-3 min-w-[290px]">
+                              {linkedApprovedOrders.length === 0 ? (
+                                <span className="text-[11px] text-slate-400 italic">No approved orders linked</span>
+                              ) : (
+                                <div className="space-y-1.5">
+                                  {linkedApprovedOrders.map((ordItem) => (
+                                    <div
+                                      key={ordItem.order.id}
+                                      className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-2.5 py-1.5 text-[10.5px]"
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                        <span className="font-mono font-extrabold text-slate-900">
+                                          {ordItem.order.orderNo}
+                                          <span className="font-normal text-slate-500 ml-1">
+                                            ({ordItem.order.orderDate})
+                                          </span>
+                                        </span>
+                                        <span className="font-bold text-slate-700">
+                                          Client: {ordItem.order.client || 'Walk-in Client'}
+                                        </span>
+                                        <span className="font-mono font-black text-fuchsia-700">
+                                          Reward: ₹{fmtINR(ordItem.calculatedReward)}
+                                        </span>
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 text-[10px] font-mono text-slate-600">
+                                        <span>Base: ₹{fmtINR(ordItem.baseTotal)}</span>
+                                        <span>Sale: ₹{fmtINR(ordItem.order.grandTotal)}</span>
+                                        <span className="text-emerald-700 font-bold">
+                                          Margin: +₹{fmtINR(ordItem.marginEarned)}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </td>
                             <td className="px-3 py-3 text-right font-mono font-extrabold text-fuchsia-700">
                               ₹{fmtINR(claim.claim_amount)}
@@ -1980,6 +2557,314 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
       })()}
 
       {/* ==================== ENQUIRIES & FOLLOW-UPS TRACKER ==================== */}
+      {activeSubView === 'advance_verification' && isAdmin && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">
+                Advance Payment Verification ({pendingAdvanceOrders.length} Pending)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Verify whether advance amounts entered by Staff on Sale Orders were actually received.
+              </p>
+            </div>
+          </div>
+          {allAdvanceOrders.length === 0 ? (
+            <p className="text-xs text-slate-500 py-8 text-center">
+              No Sale Orders with advance payments found.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {allAdvanceOrders.map((ord) => {
+                const hasPendingPayment = isOrderAdvancePending(ord);
+                const status = hasPendingPayment
+                  ? 'pending'
+                  : ord.advanceVerificationStatus || 'verified';
+                return (
+                  <article
+                    key={ord.id}
+                    className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
+                      status === 'pending'
+                        ? 'bg-amber-50/70 border-amber-200'
+                        : status === 'rejected'
+                          ? 'bg-rose-50/60 border-rose-200'
+                          : 'bg-slate-50/70 border-slate-200'
+                    }`}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-extrabold text-sm text-slate-900">
+                          {ord.orderNo} · {ord.client}
+                        </span>
+                        {status === 'pending' ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                            ⏳ Pending Verification
+                          </span>
+                        ) : status === 'rejected' ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                            ✕ Not Received (Rejected)
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200">
+                            ✓ Verified{ord.advanceVerifiedBy ? ` by ${ord.advanceVerifiedBy}` : ''}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-600">
+                        Order Total: <strong>₹{fmtINR(ord.grandTotal)}</strong> · Advance Entered:{' '}
+                        <strong className="text-emerald-700">₹{fmtINR(ord.advancePaid)}</strong> · Balance:{' '}
+                        <strong>₹{fmtINR(ord.balanceDue)}</strong>
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Date: {ord.orderDate} · Payment: {ord.paymentType || 'Cash'}
+                        {ord.advanceReportedBy ? ` · Entered by: ${ord.advanceReportedBy}` : ''}
+                        {ord.advanceVerifiedAt ? ` · Verified: ${new Date(ord.advanceVerifiedAt).toLocaleDateString()}` : ''}
+                      </div>
+                      {ord.paymentHistory && ord.paymentHistory.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {ord.paymentHistory.map((p) => (
+                            <span
+                              key={p.id}
+                              className="px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-[10px] font-semibold text-slate-700"
+                            >
+                              {p.stage}: ₹{fmtINR(p.amount)} ({p.date} · {p.paymentType}) [{p.verificationStatus}]
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {status === 'pending' && (
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nowIso = new Date().toISOString();
+                            saveSaleOrderToDb({
+                              ...ord,
+                              advanceVerificationStatus: 'verified',
+                              advanceVerifiedBy: activeUser.name,
+                              advanceVerifiedAt: nowIso,
+                              paymentHistory: (ord.paymentHistory || []).map((p) =>
+                                p.verificationStatus === 'pending'
+                                  ? {
+                                      ...p,
+                                      verificationStatus: 'verified' as const,
+                                      verifiedBy: activeUser.name,
+                                      verifiedAt: nowIso,
+                                    }
+                                  : p
+                              ),
+                            });
+                            onToast?.(`Verified advance ₹${fmtINR(ord.advancePaid)} for ${ord.orderNo}`);
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          ✓ Got It (Verify)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nowIso = new Date().toISOString();
+                            saveSaleOrderToDb({
+                              ...ord,
+                              advancePaid: 0,
+                              balanceDue: ord.grandTotal,
+                              advanceVerificationStatus: 'rejected',
+                              advanceVerifiedBy: activeUser.name,
+                              advanceVerifiedAt: nowIso,
+                              paymentHistory: (ord.paymentHistory || []).map((p) =>
+                                p.verificationStatus === 'pending'
+                                  ? {
+                                      ...p,
+                                      verificationStatus: 'rejected' as const,
+                                      verifiedBy: activeUser.name,
+                                      verifiedAt: nowIso,
+                                    }
+                                  : p
+                              ),
+                            });
+                            onToast?.(`Marked advance not received for ${ord.orderNo}`);
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          ✕ Not Received
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeSubView === 'sale_return_verification' && isAdmin && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
+          <div className="space-y-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900 m-0">
+                Sale Return Verification ({pendingSaleReturnsCount} Pending)
+              </h3>
+              <p className="text-xs text-slate-500 m-0">
+                Admin approval verifies returned item quantities, reduces Sale Order balance, and automatically deducts proportional Staff Rewards (carrying forward negative balance if already claimed).
+              </p>
+            </div>
+            {firmSaleReturnsAll.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-400">
+                No Sale Returns recorded yet.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {[...firmSaleReturnsAll]
+                  .sort((a, b) => {
+                    if (a.returnVerificationStatus === 'pending' && b.returnVerificationStatus !== 'pending') return -1;
+                    if (b.returnVerificationStatus === 'pending' && a.returnVerificationStatus !== 'pending') return 1;
+                    return b.createdAt.localeCompare(a.createdAt);
+                  })
+                  .map((ret) => {
+                    const retStatus = ret.returnVerificationStatus || 'verified';
+                    return (
+                      <article
+                        key={ret.id}
+                        className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
+                          retStatus === 'pending'
+                            ? 'bg-amber-50/70 border-amber-200'
+                            : retStatus === 'rejected'
+                              ? 'bg-rose-50/60 border-rose-200'
+                              : 'bg-emerald-50/40 border-emerald-200'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <strong className="text-xs text-slate-900">
+                              {ret.refNo} · {ret.partyName}
+                            </strong>
+                            {ret.sourceOrderNo && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                {ret.sourceOrderNo}
+                              </span>
+                            )}
+                            {retStatus === 'pending' && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                ⏳ Pending Verification
+                              </span>
+                            )}
+                            {retStatus === 'verified' && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200">
+                                ✓ Verified &amp; Deducted{ret.returnVerifiedBy ? ` by ${ret.returnVerifiedBy}` : ''}
+                              </span>
+                            )}
+                            {retStatus === 'rejected' && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                                ✕ Rejected
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-600">
+                            Return Amount: <strong className="text-rose-700">₹{fmtINR(ret.amount)}</strong> · Date: {ret.date}
+                            {ret.owner_name ? ` · Staff: ${ret.owner_name}` : ''}
+                          </div>
+                          {ret.returnedItems && ret.returnedItems.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-1">
+                              {ret.returnedItems.map((ri, idx) => (
+                                <span
+                                  key={idx}
+                                  className="px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-[10px] font-semibold text-slate-700"
+                                >
+                                  {ri.itemName}: {ri.returnQty} / {ri.soldQty} qty (₹{fmtINR(ri.returnAmount)})
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {retStatus === 'pending' && (
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nowIso = new Date().toISOString();
+                                const linkedOrd = firmSaleOrders.find(
+                                  (o) =>
+                                    (ret.sourceOrderId && o.id === ret.sourceOrderId) ||
+                                    (ret.sourceOrderNo &&
+                                      o.orderNo &&
+                                      o.orderNo.trim().toLowerCase() === ret.sourceOrderNo.trim().toLowerCase())
+                                );
+                                if (linkedOrd) {
+                                  const nextBal = Math.max(
+                                    0,
+                                    Number(((Number(linkedOrd.balanceDue) || 0) - (Number(ret.amount) || 0)).toFixed(2))
+                                  );
+                                  saveSaleOrderToDb({ ...linkedOrd, balanceDue: nextBal });
+                                }
+                                const autoPr = createAutoPurchaseReturnFromSaleReturn(erpState, ret, linkedOrd);
+                                const nextState: ErpState = {
+                                  ...erpState,
+                                  purchases: autoPr
+                                    ? [autoPr, ...(erpState.purchases || [])]
+                                    : erpState.purchases || [],
+                                  saleEntries: (erpState.saleEntries || []).map((x) =>
+                                    x.id === ret.id
+                                      ? {
+                                          ...x,
+                                          returnVerificationStatus: 'verified',
+                                          returnVerifiedBy: activeUser.name,
+                                          returnVerifiedAt: nowIso,
+                                        }
+                                      : x
+                                  ),
+                                };
+                                saveErpState(nextState);
+                                onChangeErpState(nextState);
+                                onToast(
+                                  autoPr
+                                    ? `Sale Return ${ret.refNo} verified, reward adjusted & Purchase Return ${autoPr.billNo} created!`
+                                    : `Sale Return ${ret.refNo} verified & reward adjusted!`
+                                );
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                            >
+                              ✓ Verify &amp; Deduct Reward
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nowIso = new Date().toISOString();
+                                const nextState: ErpState = {
+                                  ...erpState,
+                                  saleEntries: (erpState.saleEntries || []).map((x) =>
+                                    x.id === ret.id
+                                      ? {
+                                          ...x,
+                                          returnVerificationStatus: 'rejected',
+                                          returnVerifiedBy: activeUser.name,
+                                          returnVerifiedAt: nowIso,
+                                        }
+                                      : x
+                                  ),
+                                };
+                                saveErpState(nextState);
+                                onChangeErpState(nextState);
+                                onToast(`Sale Return ${ret.refNo} rejected.`);
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                            >
+                              ✕ Reject
+                            </button>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {activeSubView === 'enquiries' && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
@@ -2297,18 +3182,6 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
               </button>
             </div>
             <div className="space-y-1.5 font-mono">
-              <div className="flex justify-between text-slate-600">
-                <span className="font-sans">Achieved Sales:</span>
-                <strong className="text-slate-900">₹{fmtINR(scopedMetrics.achievedAmount)}</strong>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span className="font-sans">Extra Margin Above Base:</span>
-                <strong className="text-indigo-700">₹{fmtINR(scopedMetrics.totalMarginEarned)}</strong>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span className="font-sans">Margin Share Reward (40%):</span>
-                <strong className="text-fuchsia-700">₹{fmtINR(scopedMetrics.marginReward)}</strong>
-              </div>
               {scopedMetrics.commissionReward > 0 && (
                 <div className="flex justify-between text-slate-600">
                   <span className="font-sans">Sales Commission:</span>
@@ -2321,7 +3194,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                   <strong className="text-amber-600">₹{fmtINR(scopedMetrics.bonusUnlocked)}</strong>
                 </div>
               )}
-              <div className="flex justify-between text-slate-600 pt-1.5 border-t border-slate-100">
+              <div className="flex justify-between text-slate-600">
                 <span className="font-sans">Total Earned:</span>
                 <strong className="text-slate-900">₹{fmtINR(scopedMetrics.totalReward)}</strong>
               </div>
@@ -2329,10 +3202,48 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                 <span className="font-sans">Claimed (Approved):</span>
                 <strong className="text-emerald-700">-₹{fmtINR(scopedMetrics.claimedReward)}</strong>
               </div>
+              {scopedMetrics.pendingApprovalReward > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRewardDetails(false);
+                    setShowAwaitingPaymentModal(true);
+                  }}
+                  className="w-full flex items-center justify-between text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg px-2 py-1 transition-colors cursor-pointer"
+                  title="Click to view orders pending Admin approval"
+                >
+                  <span className="font-sans font-semibold underline decoration-amber-300 underline-offset-2">
+                    Pending Admin Approval:
+                  </span>
+                  <strong>₹{fmtINR(scopedMetrics.pendingApprovalReward)}</strong>
+                </button>
+              )}
+              {scopedMetrics.lockedUnpaidReward > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRewardDetails(false);
+                    setShowAwaitingPaymentModal(true);
+                  }}
+                  className="w-full flex items-center justify-between text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg px-2 py-1 transition-colors cursor-pointer"
+                  title="Click to view orders awaiting full payment & verification"
+                >
+                  <span className="font-sans font-semibold underline decoration-rose-300 underline-offset-2">
+                    Awaiting Full Payment:
+                  </span>
+                  <strong>₹{fmtINR(scopedMetrics.lockedUnpaidReward)}</strong>
+                </button>
+              )}
               {scopedMetrics.pendingClaimReward > 0 && (
                 <div className="flex justify-between text-amber-700">
                   <span className="font-sans">Pending Claim Requests:</span>
                   <strong>₹{fmtINR(scopedMetrics.pendingClaimReward)}</strong>
+                </div>
+              )}
+              {scopedMetrics.rewardDeficit > 0 && (
+                <div className="flex justify-between text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1">
+                  <span className="font-sans font-semibold">Return Deduction (Carry-Forward):</span>
+                  <strong>-₹{fmtINR(scopedMetrics.rewardDeficit)}</strong>
                 </div>
               )}
               <div className="flex justify-between pt-2 border-t border-slate-100 text-sm">
@@ -2430,8 +3341,15 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
           <div className="text-left leading-tight">
             <div className="text-[11px] font-semibold text-fuchsia-100">Rewards</div>
             <div className="text-lg sm:text-xl font-black font-mono tracking-tight text-white">
-              ₹{fmtINR(scopedMetrics.availableReward)}
+              {scopedMetrics.totalReward - scopedMetrics.claimedReward < 0
+                ? `-₹${fmtINR(Math.abs(scopedMetrics.totalReward - scopedMetrics.claimedReward))}`
+                : `₹${fmtINR(scopedMetrics.totalReward - scopedMetrics.claimedReward)}`}
             </div>
+            {scopedMetrics.lockedUnpaidReward > 0 && (
+              <div className="text-[10px] font-semibold text-fuchsia-100/90 font-mono">
+                Claimable: ₹{fmtINR(scopedMetrics.availableReward)}
+              </div>
+            )}
           </div>
         </button>
       </div>
@@ -2477,6 +3395,13 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                 </div>
               </div>
 
+              {(myMetrics?.lockedUnpaidReward || 0) > 0 && (
+                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold">
+                  Locked (Awaiting Full Payment / Verification): ₹
+                  {fmtINR(myMetrics?.lockedUnpaidReward || 0)} — Only full-paid &amp; Admin-verified
+                  order rewards can be claimed.
+                </div>
+              )}
               {(myMetrics?.pendingClaimReward || 0) > 0 && (
                 <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
                   Pending requests already awaiting approval: ₹
@@ -2556,7 +3481,413 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
         </div>
       )}
 
+      {/* ==================== AWAITING FULL PAYMENT & VERIFICATION BREAKDOWN MODAL ==================== */}
+      {showAwaitingPaymentModal && (
+        <div
+          className="fixed inset-0 z-[80] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowAwaitingPaymentModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full overflow-hidden text-xs"
+          >
+            <div className="px-5 py-4 bg-gradient-to-r from-rose-600 to-fuchsia-600 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-extrabold m-0">
+                  Approved Order Rewards — Payment &amp; Verification Status ({targetMonth})
+                </h3>
+                <p className="text-[11px] text-rose-100 mt-0.5 mb-0">
+                  Only orders with full payment received &amp; verified by Admin can be claimed.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAwaitingPaymentModal(false)}
+                className="p-1 text-white/80 hover:text-white rounded-lg"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200">
+                  <div className="text-[11px] font-semibold text-rose-700">
+                    Locked (Awaiting Full Payment / Verification)
+                  </div>
+                  <div className="text-base font-black font-mono text-rose-700 mt-0.5">
+                    ₹{fmtINR(scopedMetrics.lockedUnpaidReward)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <div className="text-[11px] font-semibold text-emerald-700">
+                    Claimable Now (Verified &amp; Full Paid)
+                  </div>
+                  <div className="text-base font-black font-mono text-emerald-700 mt-0.5">
+                    ₹{fmtINR(scopedMetrics.availableReward)}
+                  </div>
+                </div>
+              </div>
+
+              {approvedOrderPaymentRows.length === 0 ? (
+                <div className="p-4 text-center text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
+                  No approved orders found for {targetMonth}.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {approvedOrderPaymentRows.map((row) => (
+                    <div
+                      key={row.order.id}
+                      className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+                        row.isClaimable
+                          ? 'bg-emerald-50/50 border-emerald-200'
+                          : 'bg-rose-50/50 border-rose-200'
+                      }`}
+                    >
+                      <div>
+                        <div className="font-extrabold text-slate-900 flex items-center gap-2">
+                          <span>{row.order.orderNumber}</span>
+                          <span className="text-slate-500 font-semibold">· {row.order.clientName}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              row.isClaimable
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            {row.isClaimable
+                              ? 'Verified & Full Paid (Claimable)'
+                              : !row.isPaymentVerified
+                                ? 'Awaiting Payment Verification'
+                                : 'Awaiting Full Payment'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-600 font-mono mt-1">
+                          Total: ₹{fmtINR(row.orderGrand)} · Paid: ₹{fmtINR(row.paidAmt)} · Balance:{' '}
+                          <strong className={row.balanceDue > 0 ? 'text-rose-700' : 'text-emerald-700'}>
+                            ₹{fmtINR(row.balanceDue)}
+                          </strong>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[10px] text-slate-500 font-semibold">Order Reward</div>
+                        <div
+                          className={`text-sm font-black font-mono ${
+                            row.isClaimable ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          ₹{fmtINR(row.calculatedReward)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAwaitingPaymentModal(false);
+                    setActiveSubView('advance_verification');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                >
+                  Open Payment Verification →
+                </button>
+                <div className="flex items-center gap-2">
+                  {scopedMetrics.availableReward > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAwaitingPaymentModal(false);
+                        handleOpenClaimModal();
+                      }}
+                      className="px-4 py-2 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-700 text-white font-extrabold"
+                    >
+                      Claim Verified Amount (₹{fmtINR(scopedMetrics.availableReward)})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowAwaitingPaymentModal(false)}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ==================== ADMIN APPROVE & POST TO EXPENSES MODAL ==================== */}
+      {/* ADMIN ORDER REWARD DOUBLE-VERIFICATION MODAL (APPROVE / REJECT — ELECTRON SAFE) */}
+      {isAdmin && orderRewardActionModal && (
+        <div className="fixed inset-0 z-[70] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!orderRewardDoubleChecked) {
+                onToast('Please tick the double-verification checkbox first.');
+                return;
+              }
+              if (orderRewardActionModal.mode === 'approve') {
+                const res = approveOrderReward(erpState, {
+                  orderId: orderRewardActionModal.orderId,
+                  orderNo: orderRewardActionModal.orderNo,
+                  staffId: orderRewardActionModal.staffId,
+                  staffName: orderRewardActionModal.staffName,
+                  rewardAmount: orderRewardActionModal.rewardAmount,
+                });
+                if (!res.ok) {
+                  onToast(res.error || 'Could not approve order reward.');
+                  return;
+                }
+                onChangeErpState(res.nextState);
+                onToast(
+                  `Approved ₹${fmtINR(orderRewardActionModal.rewardAmount)} reward for ${orderRewardActionModal.orderNo}!`
+                );
+                setOrderRewardActionModal(null);
+              } else if (orderRewardActionModal.mode === 'edit') {
+                const targetStatus = orderRewardActionModal.editTargetStatus || 'APPROVED';
+                const reason = orderRewardRejectReason.trim();
+                if (targetStatus === 'REJECTED' && !reason) {
+                  onToast('Please enter a rejection reason.');
+                  return;
+                }
+                const res = updateOrderRewardApproval(erpState, {
+                  orderId: orderRewardActionModal.orderId,
+                  orderNo: orderRewardActionModal.orderNo,
+                  staffId: orderRewardActionModal.staffId,
+                  staffName: orderRewardActionModal.staffName,
+                  rewardAmount: orderRewardActionModal.rewardAmount,
+                  status: targetStatus,
+                  reason,
+                });
+                if (!res.ok) {
+                  onToast(res.error || 'Could not update order reward.');
+                  return;
+                }
+                onChangeErpState(res.nextState);
+                setOrderApprovalSection(targetStatus);
+                onToast(`Updated ${orderRewardActionModal.orderNo} reward status to ${targetStatus}.`);
+                setOrderRewardActionModal(null);
+              } else {
+                const reason = orderRewardRejectReason.trim();
+                if (!reason) {
+                  onToast('Please enter a rejection reason.');
+                  return;
+                }
+                const res = rejectOrderReward(erpState, {
+                  orderId: orderRewardActionModal.orderId,
+                  orderNo: orderRewardActionModal.orderNo,
+                  staffId: orderRewardActionModal.staffId,
+                  staffName: orderRewardActionModal.staffName,
+                  rewardAmount: orderRewardActionModal.rewardAmount,
+                  reason,
+                });
+                if (!res.ok) {
+                  onToast(res.error || 'Could not reject order reward.');
+                  return;
+                }
+                onChangeErpState(res.nextState);
+                onToast(`Rejected reward for ${orderRewardActionModal.orderNo}.`);
+                setOrderRewardActionModal(null);
+              }
+            }}
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden"
+          >
+            <div
+              className={`px-5 py-3.5 text-white flex items-center justify-between ${
+                orderRewardActionModal.mode === 'approve'
+                  ? 'bg-gradient-to-r from-emerald-600 to-teal-600'
+                  : 'bg-gradient-to-r from-rose-600 to-red-600'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4" />
+                <h3 className="text-sm font-extrabold m-0">
+                  {orderRewardActionModal.mode === 'approve'
+                    ? `Verify & Approve Reward — ${orderRewardActionModal.orderNo}`
+                    : orderRewardActionModal.mode === 'edit'
+                    ? `Edit Order Reward — ${orderRewardActionModal.orderNo}`
+                    : `Reject Order Reward — ${orderRewardActionModal.orderNo}`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrderRewardActionModal(null)}
+                className="p-1 rounded-lg hover:bg-white/15"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5 text-xs">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Sales Staff:</span>
+                  <span className="font-bold text-slate-900">{orderRewardActionModal.staffName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Client / Order:</span>
+                  <span className="font-bold text-slate-900">
+                    {orderRewardActionModal.client} ({orderRewardActionModal.orderNo})
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Base Cost vs Sale Total:</span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    ₹{fmtINR(orderRewardActionModal.baseTotal)} → ₹{fmtINR(orderRewardActionModal.saleTotal)}
+                  </span>
+                </div>
+                <div className="flex justify-between pt-1 border-t border-slate-200">
+                  <span className="font-bold text-slate-700">Calculated Reward:</span>
+                  <span className="font-mono font-black text-sm text-fuchsia-700">
+                    ₹{fmtINR(orderRewardActionModal.rewardAmount)}
+                  </span>
+                </div>
+              </div>
+
+              {orderRewardActionModal.mode === 'edit' && (
+                <div className="space-y-1.5">
+                  <label className="block font-bold text-slate-700">New Status</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOrderRewardActionModal((prev) =>
+                          prev ? { ...prev, editTargetStatus: 'APPROVED' } : prev
+                        )
+                      }
+                      className={`py-2 rounded-lg text-xs font-extrabold border transition-colors ${
+                        orderRewardActionModal.editTargetStatus === 'APPROVED'
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50'
+                      }`}
+                    >
+                      Approve Reward
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOrderRewardActionModal((prev) =>
+                          prev ? { ...prev, editTargetStatus: 'REJECTED' } : prev
+                        )
+                      }
+                      className={`py-2 rounded-lg text-xs font-extrabold border transition-colors ${
+                        orderRewardActionModal.editTargetStatus === 'REJECTED'
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-rose-50'
+                      }`}
+                    >
+                      Reject Reward
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(orderRewardActionModal.mode === 'reject' ||
+                (orderRewardActionModal.mode === 'edit' &&
+                  orderRewardActionModal.editTargetStatus === 'REJECTED')) && (
+                <div className="space-y-2">
+                  <label className="block font-bold text-slate-700">
+                    Rejection Reason <span className="text-rose-600">*</span>
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      'Suspected Manipulation',
+                      'Invalid Margin / Rate',
+                      'Order Cancelled',
+                      'Duplicate Order',
+                    ].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setOrderRewardRejectReason(preset)}
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold border transition-colors ${
+                          orderRewardRejectReason === preset
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    rows={2}
+                    required
+                    value={orderRewardRejectReason}
+                    onChange={(e) => setOrderRewardRejectReason(e.target.value)}
+                    placeholder="Enter reason for rejecting this order reward..."
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs focus:outline-none focus:border-rose-500"
+                  />
+                </div>
+              )}
+
+              {/* Double Verification Checkbox */}
+              <label
+                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer select-none ${
+                  orderRewardDoubleChecked
+                    ? orderRewardActionModal.mode === 'approve'
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                      : 'bg-rose-50 border-rose-300 text-rose-900'
+                    : 'bg-amber-50/70 border-amber-300 text-amber-900'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={orderRewardDoubleChecked}
+                  onChange={(e) => setOrderRewardDoubleChecked(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded accent-slate-900 cursor-pointer shrink-0"
+                />
+                <span className="text-[11px] font-bold leading-snug">
+                  {orderRewardActionModal.mode === 'approve'
+                    ? `Double Verification: I have checked Sale Order ${orderRewardActionModal.orderNo} and confirm the ₹${fmtINR(orderRewardActionModal.rewardAmount)} reward is genuine and not manipulated.`
+                    : `Double Verification: I confirm permanently rejecting the ₹${fmtINR(orderRewardActionModal.rewardAmount)} reward for Sale Order ${orderRewardActionModal.orderNo} (Staff earns ₹0.00).`}
+                </span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setOrderRewardActionModal(null)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    !orderRewardDoubleChecked ||
+                    ((orderRewardActionModal.mode === 'reject' ||
+                      (orderRewardActionModal.mode === 'edit' &&
+                        orderRewardActionModal.editTargetStatus === 'REJECTED')) &&
+                      !orderRewardRejectReason.trim())
+                  }
+                  className={`px-4 py-2 rounded-lg text-white font-extrabold shadow disabled:opacity-40 disabled:cursor-not-allowed ${
+                    orderRewardActionModal.mode === 'approve' ||
+                    (orderRewardActionModal.mode === 'edit' &&
+                      orderRewardActionModal.editTargetStatus === 'APPROVED')
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-rose-600 hover:bg-rose-700'
+                  }`}
+                >
+                  {orderRewardActionModal.mode === 'approve'
+                    ? 'Confirm Approve Reward'
+                    : orderRewardActionModal.mode === 'edit'
+                    ? 'Confirm Save Changes'
+                    : 'Confirm Reject Reward'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
       {isAdmin && approvingClaim && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
@@ -2590,6 +3921,36 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                 <strong>Company Expenses</strong> (Ref: <span className="font-mono">{approvingClaim.id}</span>).
               </div>
             </div>
+
+            {(() => {
+              const staffApprovedOrders = orderRewardQueue.filter(
+                (i) => i.staffId === approvingClaim.staff_id && i.status === 'APPROVED'
+              );
+              if (staffApprovedOrders.length === 0) return null;
+              return (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1.5 max-h-36 overflow-y-auto">
+                  <div className="text-[10px] font-extrabold uppercase text-slate-500">
+                    Linked Approved Orders ({staffApprovedOrders.length})
+                  </div>
+                  {staffApprovedOrders.map((ordItem) => (
+                    <div
+                      key={ordItem.order.id}
+                      className="flex flex-wrap items-center justify-between gap-1 text-[10.5px] border-t border-slate-200/70 pt-1"
+                    >
+                      <span className="font-mono font-bold text-slate-800">
+                        {ordItem.order.orderNo} • {ordItem.order.client || 'Walk-in'}
+                      </span>
+                      <span className="font-mono text-slate-600">
+                        Base ₹{fmtINR(ordItem.baseTotal)} → Sale ₹{fmtINR(ordItem.order.grandTotal)}
+                      </span>
+                      <span className="font-mono font-extrabold text-fuchsia-700">
+                        ₹{fmtINR(ordItem.calculatedReward)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-2 gap-3">
               <div>

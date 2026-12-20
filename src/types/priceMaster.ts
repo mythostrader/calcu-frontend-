@@ -185,6 +185,19 @@ export interface SavedSaleOrderItem {
   accessoriesNote?: string;
 }
 
+export interface SaleOrderPaymentEntry {
+  id: string;
+  stage: 'Advance' | 'Delivery / Final' | 'Installment';
+  amount: number;
+  date: string;
+  paymentType: string;
+  note?: string;
+  enteredBy: string;
+  verificationStatus: 'pending' | 'verified' | 'rejected';
+  verifiedBy?: string;
+  verifiedAt?: string;
+}
+
 export interface SavedSaleOrderRecord {
   id: string;
   owner_id?: string;
@@ -200,6 +213,11 @@ export interface SavedSaleOrderRecord {
   paymentType: string;
   advancePaid: number;
   balanceDue: number;
+  advanceVerificationStatus?: 'pending' | 'verified' | 'rejected';
+  advanceVerifiedBy?: string;
+  advanceVerifiedAt?: string;
+  advanceReportedBy?: string;
+  paymentHistory?: SaleOrderPaymentEntry[];
   termsTitle: string;
   termsDescription: string;
   discountPct: number;

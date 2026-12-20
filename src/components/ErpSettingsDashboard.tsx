@@ -14,7 +14,34 @@ import {
   AlertTriangle,
   X,
   Palette,
+  Sun,
+  Sunset,
+  Moon,
+  Clock,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import {
+  getDailyTimeGreeting,
+  getSalutation,
+  getTodayLoginStats,
+  getVoiceWishEnabled,
+  getAvailableEnglishVoices,
+  loadGenderPrefs,
+  loadPreferredVoiceNames,
+  savePreferredVoiceName,
+  saveUserGenderPref,
+  setVoiceWishEnabled,
+  speakDailyGreeting,
+  type GenderOption,
+} from '../lib/greetingUtils';
+import {
+  DEFAULT_FREELANCER_PERMISSIONS,
+  loadFreelancerStore,
+  saveFreelancerStore,
+  type FreelancerAccount,
+  type FreelancerStoreState,
+} from '../lib/freelancerStore';
 import {
   DEFAULT_ROLE_PERMISSIONS,
   appendAuditLog,
@@ -125,6 +152,7 @@ const SETTINGS_NAV: SidebarGroup[] = [
     group: 'SECURITY',
     items: [
       { id: 'user_management', label: 'User Management' },
+      { id: 'freelancer_users', label: 'Freelancer Users' },
       { id: 'staff_permissions', label: 'Staff Permissions' },
       { id: 'login_history', label: 'Login History' },
       { id: 'audit_trail', label: 'Audit Trail' },
@@ -168,6 +196,17 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
   // Bank add
   const [newBankName, setNewBankName] = useState('');
   const [newBankAcc, setNewBankAcc] = useState('');
+
+  // Freelancer Users (Isolated from Staff)
+  const [freelancerStore, setFreelancerStore] = useState<FreelancerStoreState>(() =>
+    loadFreelancerStore()
+  );
+  const [newFlName, setNewFlName] = useState('');
+  const [newFlUsername, setNewFlUsername] = useState('');
+  const [newFlPassword, setNewFlPassword] = useState('');
+  const [newFlPhone, setNewFlPhone] = useState('');
+  const [newFlLocation, setNewFlLocation] = useState('');
+  const [newFlRole, setNewFlRole] = useState<'Freelancer' | 'Senior Freelancer' | 'Partner'>('Freelancer');
   const [newBankIfsc, setNewBankIfsc] = useState('');
   const [newBankBal, setNewBankBal] = useState('0');
 
@@ -178,6 +217,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserPhone, setNewUserPhone] = useState('');
   const [newUserRole, setNewUserRole] = useState<ErpUserRole>('Sales');
+  const [newUserGender, setNewUserGender] = useState<'male' | 'female'>('male');
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editUserDraft, setEditUserDraft] = useState({
     name: '',
@@ -185,6 +225,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
     pin: '',
     email: '',
     role: 'Sales' as ErpUserRole,
+    gender: 'male' as 'male' | 'female',
     active: true,
   });
 
@@ -193,6 +234,31 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
   const [snapshots, setSnapshots] = useState(() => loadBackupSnapshots());
   const [showFullResetConfirm, setShowFullResetConfirm] = useState(false);
   const [showFactoryResetConfirm, setShowFactoryResetConfirm] = useState(false);
+  const [now, setNow] = useState<Date>(() => new Date());
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(() => getVoiceWishEnabled());
+  const [genderPrefs, setGenderPrefs] = useState<Record<string, GenderOption>>(() =>
+    loadGenderPrefs()
+  );
+  const [preferredVoices, setPreferredVoices] = useState<Record<GenderOption, string>>(() =>
+    loadPreferredVoiceNames()
+  );
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>(() =>
+    getAvailableEnglishVoices()
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const syncVoices = () => setAvailableVoices(getAvailableEnglishVoices());
+    syncVoices();
+    window.speechSynthesis.addEventListener('voiceschanged', syncVoices);
+    return () => window.speechSynthesis.removeEventListener('voiceschanged', syncVoices);
+  }, []);
+
+  useEffect(() => {
+    if (activeNav !== 'user_management') return;
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeNav]);
 
   const handleConfirmFactoryReset = () => {
     if (activeUser.role !== 'Admin') {
@@ -254,6 +320,49 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
   const activeUser = getActiveUser(erpState);
   const adminUser = erpState.users.find((u) => u.role === 'Admin') || erpState.users[0];
   const canEditSettings = activeUser.permissions.canManageSettings;
+
+  const greetingInfo = getDailyTimeGreeting(now);
+  const activeUserGender: GenderOption =
+    activeUser.gender || genderPrefs[activeUser.id] || 'male';
+  const activeSalutation = getSalutation(activeUserGender);
+  const activeTodayStats = getTodayLoginStats(erpState.loginHistory, activeUser.id, now);
+  const GreetingIcon =
+    greetingInfo.period === 'morning'
+      ? Sun
+      : greetingInfo.period === 'afternoon'
+      ? Sunset
+      : Moon;
+
+  const handleSetUserGender = (userId: string, gender: GenderOption) => {
+    saveUserGenderPref(userId, gender);
+    setGenderPrefs((prev) => ({ ...prev, [userId]: gender }));
+    const next: ErpState = {
+      ...erpState,
+      users: erpState.users.map((u) => (u.id === userId ? { ...u, gender } : u)),
+    };
+    saveErpState(next);
+    onChangeErpState(next);
+    if (voiceEnabled && userId === activeUser.id) {
+      speakDailyGreeting(greetingInfo.greeting, gender, activeUser.name);
+    }
+  };
+
+  const handleToggleVoiceWish = () => {
+    const next = !voiceEnabled;
+    setVoiceEnabled(next);
+    setVoiceWishEnabled(next);
+    if (next) {
+      speakDailyGreeting(greetingInfo.greeting, activeUserGender, activeUser.name, activeFirm.name);
+    }
+  };
+
+  const handleSelectSpeakerVoice = (voiceName: string) => {
+    savePreferredVoiceName(activeUserGender, voiceName);
+    setPreferredVoices((prev) => ({ ...prev, [activeUserGender]: voiceName }));
+    if (voiceEnabled) {
+      speakDailyGreeting(greetingInfo.greeting, activeUserGender, activeUser.name, activeFirm.name);
+    }
+  };
 
   const handleQuickSwitchToAdmin = () => {
     if (!adminUser) return;
@@ -478,6 +587,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
       email: newUserEmail.trim() || `${derivedUsername || 'user'}@nsdw.in`,
       phone: newUserPhone.trim(),
       role: newUserRole,
+      gender: newUserGender,
       active: true,
       permissions: { ...DEFAULT_ROLE_PERMISSIONS[newUserRole] },
       lastLogin: new Date().toISOString(),
@@ -507,6 +617,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
       pin: u.pin || '',
       email: u.email || '',
       role: u.role,
+      gender: u.gender || 'male',
       active: u.active,
     });
   };
@@ -541,6 +652,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
               pin: editUserDraft.pin.trim(),
               email: editUserDraft.email.trim(),
               role: editUserDraft.role,
+              gender: editUserDraft.gender,
               active: editUserDraft.active,
               permissions:
                 editUserDraft.role !== u.role
@@ -704,10 +816,10 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
   }
 
   return (
-    <div className="min-h-screen flex bg-[#f4f6fa] text-slate-900">
-      {/* ==================== DARK NAVY SETTINGS SIDEBAR ==================== */}
-      <aside className="w-64 shrink-0 bg-[#151d30] text-slate-100 flex flex-col border-r border-slate-800 select-none">
-        <div className="px-4 py-3.5 border-b border-slate-800 bg-[#101726] flex items-center justify-between">
+    <div className="min-h-screen flex bg-[#f3f6fc] text-[#182235]">
+      {/* ==================== DARK NAVY SETTINGS SIDEBAR (STORE PRO THEME) ==================== */}
+      <aside className="w-64 shrink-0 bg-[#1e2235] text-slate-200 flex flex-col border-r border-white/10 select-none">
+        <div className="px-4 py-3.5 border-b border-white/10 bg-[#1e2235] flex items-center justify-between">
           <div>
             <div className="text-sm font-extrabold text-white">ERP Settings</div>
             <div className="text-[10px] text-sky-300 truncate max-w-[155px]">{activeFirm.name}</div>
@@ -735,10 +847,10 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => setActiveNav(item.id)}
-                      className={`w-full text-left px-3 py-2 rounded-lg text-xs font-semibold transition-all ${
+                      className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
                         isActive
-                          ? 'bg-[#2563eb] text-white shadow'
-                          : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                          ? 'bg-[#363c57] text-white border border-white/15 shadow-sm'
+                          : 'text-slate-300 hover:bg-white/5 hover:text-white border border-transparent'
                       }`}
                     >
                       {item.label}
@@ -986,9 +1098,31 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                                 Default
                               </span>
                             )}
+                            <span className="font-mono text-[10px] text-indigo-700">
+                              Today:{' '}
+                              <strong>
+                                {(() => {
+                                  const stats = getTodayLoginStats(erpState.loginHistory, u.id, now);
+                                  return stats.firstLoginTime
+                                    ? `1st ${stats.firstLoginTime} (${stats.countToday}x)`
+                                    : 'No login';
+                                })()}
+                              </strong>
+                            </span>
                           </div>
                           <div className="text-[11px] text-slate-500 mt-0.5">
                             Prefix: {f.estimationPrefix} • {f.phone || 'No phone'} • GSTIN: {f.gstin || '—'}
+                            <span className="font-mono text-[10px] text-indigo-700">
+                              Today:{' '}
+                              <strong>
+                                {(() => {
+                                  const stats = getTodayLoginStats(erpState.loginHistory, u.id, now);
+                                  return stats.firstLoginTime
+                                    ? `1st ${stats.firstLoginTime} (${stats.countToday}x)`
+                                    : 'No login';
+                                })()}
+                              </strong>
+                            </span>
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
@@ -2110,6 +2244,129 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                 />
               </div>
 
+              {/* Daily Time-Based Greeting, Gender & Login Tracker */}
+              <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-50 via-indigo-50 to-sky-50 border border-blue-200/80 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-xl bg-white border border-blue-200/80 shadow-xs flex items-center justify-center shrink-0">
+                      <GreetingIcon
+                        className={`h-5 w-5 ${
+                          greetingInfo.period === 'morning'
+                            ? 'text-amber-500'
+                            : greetingInfo.period === 'afternoon'
+                            ? 'text-orange-500'
+                            : 'text-indigo-600'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <div className="text-sm font-extrabold text-slate-900 leading-tight">
+                        {greetingInfo.greeting}, {activeSalutation}!
+                      </div>
+                      <div className="text-[11px] font-semibold text-blue-700">
+                        {greetingInfo.sessionLabel} • {greetingInfo.timeRange}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakDailyGreeting(
+                          greetingInfo.greeting,
+                          activeUserGender,
+                          activeUser.name,
+                          activeFirm.name
+                        )
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 text-xs font-bold transition-colors"
+                    >
+                      🔊 Test Voice
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleToggleVoiceWish}
+                      title={voiceEnabled ? 'Voice Wish On (Click to Mute)' : 'Voice Wish Off (Click to Enable)'}
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                        voiceEnabled
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {voiceEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                      <span>{voiceEnabled ? 'Voice On' : 'Voice Off'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-blue-200/60">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleSetUserGender(activeUser.id, 'male')}
+                        className={`px-3 py-1 rounded-md text-xs font-bold transition-colors ${
+                          activeUserGender === 'male'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        👨 Male
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetUserGender(activeUser.id, 'female')}
+                        className={`px-3 py-1 rounded-md text-xs font-bold transition-colors ${
+                          activeUserGender === 'female'
+                            ? 'bg-pink-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        👩 Female
+                      </button>
+                    </div>
+
+                    <select
+                      value={preferredVoices[activeUserGender] || ''}
+                      onChange={(e) => handleSelectSpeakerVoice(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 max-w-[230px]"
+                      title={`Select ${activeUserGender === 'female' ? 'Female' : 'Male'} Speaker Voice`}
+                    >
+                      <option value="">
+                        Auto Best {activeUserGender === 'female' ? 'Female' : 'Male'} Speaker
+                      </option>
+                      {availableVoices.map((v) => (
+                        <option key={`${v.name}-${v.lang}`} value={v.name}>
+                          {v.name} ({v.lang})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                    <Clock className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                    <span className="font-mono">
+                      {now.toLocaleDateString([], { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })} •{' '}
+                      {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-600 bg-white/85 rounded-xl px-3 py-2 border border-blue-100">
+                  <span>
+                    Daily Tracker ({activeUser.name}):{' '}
+                    <strong className="text-slate-900">
+                      {activeTodayStats.firstLoginTime
+                        ? `First login ${activeTodayStats.firstLoginTime}`
+                        : 'Not logged in today'}
+                    </strong>
+                  </span>
+                  <span className="font-mono text-blue-700 font-bold">
+                    {activeTodayStats.countToday} login{activeTodayStats.countToday === 1 ? '' : 's'} today
+                  </span>
+                </div>
+              </div>
+
               {/* Admin & Staff Accounts List */}
               <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-2.5">
                 <h2 className="text-sm font-extrabold text-slate-900 m-0">
@@ -2133,11 +2390,13 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                               className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
                                 u.role === 'Admin'
                                   ? 'bg-blue-100 text-blue-700'
-                                  : u.role === 'Manager'
-                                    ? 'bg-violet-100 text-violet-700'
-                                    : u.role === 'Sales'
-                                      ? 'bg-emerald-100 text-emerald-700'
-                                      : 'bg-amber-100 text-amber-800'
+                                  : u.role === 'Owner'
+                                    ? 'bg-indigo-100 text-indigo-700'
+                                    : u.role === 'Manager'
+                                      ? 'bg-violet-100 text-violet-700'
+                                      : u.role === 'Sales'
+                                        ? 'bg-emerald-100 text-emerald-700'
+                                        : 'bg-amber-100 text-amber-800'
                               }`}
                             >
                               {u.role}
@@ -2151,11 +2410,33 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                             >
                               {(u.pin || '').trim() ? 'PIN Set' : 'No PIN'}
                             </span>
+                            <span
+                              className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                                (u.gender || genderPrefs[u.id] || 'male') === 'female'
+                                  ? 'bg-pink-100 text-pink-700'
+                                  : 'bg-sky-100 text-sky-700'
+                              }`}
+                            >
+                              {(u.gender || genderPrefs[u.id] || 'male') === 'female'
+                                ? '👩 Female (Madam)'
+                                : '👨 Male (Sir)'}
+                            </span>
                             {!u.active && (
                               <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-bold">
                                 Disabled
                               </span>
                             )}
+                            <span className="font-mono text-[10px] text-indigo-700">
+                              Today:{' '}
+                              <strong>
+                                {(() => {
+                                  const stats = getTodayLoginStats(erpState.loginHistory, u.id, now);
+                                  return stats.firstLoginTime
+                                    ? `1st ${stats.firstLoginTime} (${stats.countToday}x)`
+                                    : 'No login';
+                                })()}
+                              </strong>
+                            </span>
                           </div>
                           <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
                             <span>{u.email}</span>
@@ -2169,6 +2450,17 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                                 .reduce((sum, o) => sum + (Number(o.grandTotal) || 0), 0)
                                 .toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                               )
+                            </span>
+                            <span className="font-mono text-[10px] text-indigo-700">
+                              Today:{' '}
+                              <strong>
+                                {(() => {
+                                  const stats = getTodayLoginStats(erpState.loginHistory, u.id, now);
+                                  return stats.firstLoginTime
+                                    ? `1st ${stats.firstLoginTime} (${stats.countToday}x)`
+                                    : 'No login';
+                                })()}
+                              </strong>
                             </span>
                           </div>
                         </div>
@@ -2218,6 +2510,17 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                               }
                               className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
                             />
+                            <span className="font-mono text-[10px] text-indigo-700">
+                              Today:{' '}
+                              <strong>
+                                {(() => {
+                                  const stats = getTodayLoginStats(erpState.loginHistory, u.id, now);
+                                  return stats.firstLoginTime
+                                    ? `1st ${stats.firstLoginTime} (${stats.countToday}x)`
+                                    : 'No login';
+                                })()}
+                              </strong>
+                            </span>
                           </div>
                           <div>
                             <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -2231,6 +2534,17 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                               }
                               className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
                             />
+                            <span className="font-mono text-[10px] text-indigo-700">
+                              Today:{' '}
+                              <strong>
+                                {(() => {
+                                  const stats = getTodayLoginStats(erpState.loginHistory, u.id, now);
+                                  return stats.firstLoginTime
+                                    ? `1st ${stats.firstLoginTime} (${stats.countToday}x)`
+                                    : 'No login';
+                                })()}
+                              </strong>
+                            </span>
                           </div>
                           <div>
                             <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -2245,6 +2559,17 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                               placeholder="e.g. 1234"
                               className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
                             />
+                            <span className="font-mono text-[10px] text-indigo-700">
+                              Today:{' '}
+                              <strong>
+                                {(() => {
+                                  const stats = getTodayLoginStats(erpState.loginHistory, u.id, now);
+                                  return stats.firstLoginTime
+                                    ? `1st ${stats.firstLoginTime} (${stats.countToday}x)`
+                                    : 'No login';
+                                })()}
+                              </strong>
+                            </span>
                           </div>
                           <div>
                             <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -2261,10 +2586,51 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                               className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
                             >
                               <option value="Admin">Admin</option>
+                              <option value="Owner">Owner</option>
                               <option value="Manager">Manager</option>
                               <option value="Sales">Sales</option>
                               <option value="Accountant">Accountant</option>
                             </select>
+                            <span className="font-mono text-[10px] text-indigo-700">
+                              Today:{' '}
+                              <strong>
+                                {(() => {
+                                  const stats = getTodayLoginStats(erpState.loginHistory, u.id, now);
+                                  return stats.firstLoginTime
+                                    ? `1st ${stats.firstLoginTime} (${stats.countToday}x)`
+                                    : 'No login';
+                                })()}
+                              </strong>
+                            </span>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                              Gender (Greeting)
+                            </label>
+                            <select
+                              value={editUserDraft.gender}
+                              onChange={(e) =>
+                                setEditUserDraft({
+                                  ...editUserDraft,
+                                  gender: e.target.value as 'male' | 'female',
+                                })
+                              }
+                              className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
+                            >
+                              <option value="male">Male (Sir)</option>
+                              <option value="female">Female (Madam)</option>
+                            </select>
+                            <span className="font-mono text-[10px] text-indigo-700">
+                              Today:{' '}
+                              <strong>
+                                {(() => {
+                                  const stats = getTodayLoginStats(erpState.loginHistory, u.id, now);
+                                  return stats.firstLoginTime
+                                    ? `1st ${stats.firstLoginTime} (${stats.countToday}x)`
+                                    : 'No login';
+                                })()}
+                              </strong>
+                            </span>
                           </div>
                           <div>
                             <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -2278,6 +2644,17 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                               }
                               className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white"
                             />
+                            <span className="font-mono text-[10px] text-indigo-700">
+                              Today:{' '}
+                              <strong>
+                                {(() => {
+                                  const stats = getTodayLoginStats(erpState.loginHistory, u.id, now);
+                                  return stats.firstLoginTime
+                                    ? `1st ${stats.firstLoginTime} (${stats.countToday}x)`
+                                    : 'No login';
+                                })()}
+                              </strong>
+                            </span>
                           </div>
                           <div className="flex items-end justify-between gap-2">
                             <label className="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer pb-1.5">
@@ -2298,6 +2675,17 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                             >
                               Save Changes
                             </button>
+                            <span className="font-mono text-[10px] text-indigo-700">
+                              Today:{' '}
+                              <strong>
+                                {(() => {
+                                  const stats = getTodayLoginStats(erpState.loginHistory, u.id, now);
+                                  return stats.firstLoginTime
+                                    ? `1st ${stats.firstLoginTime} (${stats.countToday}x)`
+                                    : 'No login';
+                                })()}
+                              </strong>
+                            </span>
                           </div>
                         </div>
                       )}
@@ -2363,9 +2751,23 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
                     >
                       <option value="Admin">Admin (Full Access)</option>
+                      <option value="Owner">Owner (Staff View & Reports)</option>
                       <option value="Manager">Manager</option>
                       <option value="Sales">Sales Executive</option>
                       <option value="Accountant">Accountant</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Gender (Greeting)
+                    </label>
+                    <select
+                      value={newUserGender}
+                      onChange={(e) => setNewUserGender(e.target.value as 'male' | 'female')}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                    >
+                      <option value="male">Male (Sir)</option>
+                      <option value="female">Female (Madam)</option>
                     </select>
                   </div>
                   <div>
@@ -2400,6 +2802,293 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                   + Create Login Account
                 </button>
               </form>
+            </div>
+          )}
+
+          {/* ---------- SECURITY: FREELANCER USERS (ISOLATED FROM STAFF) ---------- */}
+          {activeNav === 'freelancer_users' && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900 m-0">
+                      Freelancer User Management (Isolated System)
+                    </h2>
+                    <p className="text-[11px] text-slate-500 mt-0.5 mb-0">
+                      Create and manage independent Freelancer Portal logins. Freelancer accounts and records never appear in Staff details.
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                    {freelancerStore.accounts.length} Freelancer(s)
+                  </span>
+                </div>
+
+                {freelancerStore.accounts.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-400">
+                    No freelancer accounts created yet. Use the form below to create one.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {freelancerStore.accounts.map((fl) => (
+                      <div
+                        key={fl.id}
+                        className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-extrabold text-slate-900">{fl.name}</span>
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                              {fl.roleLabel || 'Freelancer'}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                fl.active
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+                              }`}
+                            >
+                              {fl.active ? 'Active' : 'Inactive'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                            Username: <strong className="text-slate-800">{fl.username}</strong> · Password:{' '}
+                            <strong className="text-slate-800">{fl.password}</strong>
+                            {fl.phone ? ` · ${fl.phone}` : ''}
+                            {fl.location ? ` · ${fl.location}` : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next: FreelancerStoreState = {
+                                ...freelancerStore,
+                                accounts: freelancerStore.accounts.map((a) =>
+                                  a.id === fl.id ? { ...a, active: !a.active } : a
+                                ),
+                              };
+                              saveFreelancerStore(next);
+                              setFreelancerStore(next);
+                              showToast(
+                                `${fl.name} ${fl.active ? 'deactivated' : 'activated'}.`
+                              );
+                            }}
+                            className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 font-bold text-slate-700"
+                          >
+                            {fl.active ? 'Disable' : 'Enable'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!window.confirm(`Delete freelancer "${fl.name}"?`)) return;
+                              const next: FreelancerStoreState = {
+                                ...freelancerStore,
+                                accounts: freelancerStore.accounts.filter((a) => a.id !== fl.id),
+                              };
+                              saveFreelancerStore(next);
+                              setFreelancerStore(next);
+                              showToast(`Deleted freelancer ${fl.name}.`);
+                            }}
+                            className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 font-bold text-rose-700"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Add New Freelancer User Form (Same pattern as Staff User Creation) */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!newFlName.trim() || !newFlUsername.trim() || !newFlPassword.trim()) {
+                    showToast('Enter Full Name, Username, and Password.');
+                    return;
+                  }
+                  const dup = freelancerStore.accounts.find(
+                    (a) => a.username.trim().toLowerCase() === newFlUsername.trim().toLowerCase()
+                  );
+                  if (dup) {
+                    showToast('Freelancer username already exists.');
+                    return;
+                  }
+                  const nextAcc: FreelancerAccount = {
+                    id: `fl-${Date.now()}`,
+                    name: newFlName.trim(),
+                    username: newFlUsername.trim(),
+                    password: newFlPassword,
+                    phone: newFlPhone.trim(),
+                    location: newFlLocation.trim(),
+                    roleLabel: newFlRole,
+                    permissions: { ...DEFAULT_FREELANCER_PERMISSIONS },
+                    active: true,
+                    createdAt: new Date().toISOString(),
+                  };
+                  const next: FreelancerStoreState = {
+                    ...freelancerStore,
+                    accounts: [nextAcc, ...freelancerStore.accounts],
+                  };
+                  saveFreelancerStore(next);
+                  setFreelancerStore(next);
+                  setNewFlName('');
+                  setNewFlUsername('');
+                  setNewFlPassword('');
+                  setNewFlPhone('');
+                  setNewFlLocation('');
+                  setNewFlRole('Freelancer');
+                  showToast(`Created Freelancer Login "${nextAcc.username}"!`);
+                }}
+                className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 text-xs"
+              >
+                <h3 className="text-sm font-extrabold text-slate-900 m-0">
+                  Add New Freelancer User Login
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Full Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={newFlName}
+                      onChange={(e) => setNewFlName(e.target.value)}
+                      placeholder="e.g. Rajesh Freelancer"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Username *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={newFlUsername}
+                      onChange={(e) => setNewFlUsername(e.target.value)}
+                      placeholder="e.g. rajesh_fl"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Password / PIN *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={newFlPassword}
+                      onChange={(e) => setNewFlPassword(e.target.value)}
+                      placeholder="e.g. 1234"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Role / Tier
+                    </label>
+                    <select
+                      value={newFlRole}
+                      onChange={(e) =>
+                        setNewFlRole(
+                          e.target.value as 'Freelancer' | 'Senior Freelancer' | 'Partner'
+                        )
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                    >
+                      <option value="Freelancer">Freelancer</option>
+                      <option value="Senior Freelancer">Senior Freelancer</option>
+                      <option value="Partner">Partner</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Phone
+                    </label>
+                    <input
+                      type="text"
+                      value={newFlPhone}
+                      onChange={(e) => setNewFlPhone(e.target.value)}
+                      placeholder="+91 98765 00000"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Location
+                    </label>
+                    <input
+                      type="text"
+                      value={newFlLocation}
+                      onChange={(e) => setNewFlLocation(e.target.value)}
+                      placeholder="e.g. Kochi"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                >
+                  + Create Freelancer Login Account
+                </button>
+              </form>
+
+              {/* Admin-Suggested Users for Freelancer Verification & Billing */}
+              <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 m-0">
+                    Admin-Suggested Users (Freelancer Verification &amp; Billing)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5 mb-0">
+                    Select which company users (in addition to Admin) can verify Freelancer estimations and issue official Sale Order Bills &amp; Tax Invoices.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {erpState.users
+                    .filter((u) => u.role !== 'Admin')
+                    .map((u) => {
+                      const checked = (freelancerStore.authorizedVerifierUserIds || []).includes(u.id);
+                      return (
+                        <label
+                          key={u.id}
+                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                            checked
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                              : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const cur = freelancerStore.authorizedVerifierUserIds || [];
+                              const nextIds = e.target.checked
+                                ? [...cur, u.id]
+                                : cur.filter((id) => id !== u.id);
+                              const next: FreelancerStoreState = {
+                                ...freelancerStore,
+                                authorizedVerifierUserIds: nextIds,
+                              };
+                              saveFreelancerStore(next);
+                              setFreelancerStore(next);
+                              showToast(
+                                `${u.name} ${e.target.checked ? 'authorized' : 'removed'} for Freelancer verification & billing.`
+                              );
+                            }}
+                            className="accent-emerald-600"
+                          />
+                          <span>
+                            {u.name} <span className="text-[10px] opacity-75">({u.role})</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                </div>
+              </div>
             </div>
           )}
 

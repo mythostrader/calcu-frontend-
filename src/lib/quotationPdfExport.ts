@@ -591,9 +591,19 @@ export const generateThemedQuotationPdfBytes = async (
       };
     });
 
-  const descLines =
+  const descLines: Array<{ text: string; splitLabel: boolean }> =
     input.description && input.description.trim()
-      ? wrapText(ctx, input.description.trim(), termInnerW)
+      ? input.description
+          .trim()
+          .split('\n')
+          .flatMap((rawLine) => {
+            const isCuttingLine = rawLine.trim().toLowerCase().startsWith('cutting type:');
+            const wrapped = wrapText(ctx, rawLine, termInnerW);
+            return (wrapped.length > 0 ? wrapped : ['']).map((text, wIdx) => ({
+              text,
+              splitLabel: isCuttingLine && wIdx === 0 && text.includes(':'),
+            }));
+          })
       : [];
 
   let imgDrawW = 0;
@@ -774,15 +784,28 @@ export const generateThemedQuotationPdfBytes = async (
     ctx.stroke();
     ty += 8;
 
-    ctx.fillStyle = t.mutedText;
+    ctx.fillStyle = '#000000';
     ctx.font = `700 10.5px ${baseFont}`;
     ctx.fillText('Additional Notes:', PAD_X + 12, ty);
     ty += 15;
 
-    ctx.fillStyle = t.textColor;
-    ctx.font = `500 10.5px ${baseFont}`;
     for (const dl of descLines) {
-      ctx.fillText(dl, PAD_X + 12, ty);
+      if (dl.splitLabel) {
+        const colonIdx = dl.text.indexOf(':');
+        const labelPart = dl.text.slice(0, colonIdx + 1);
+        const valuePart = dl.text.slice(colonIdx + 1);
+        ctx.fillStyle = '#000000';
+        ctx.font = `700 10.5px ${baseFont}`;
+        ctx.fillText(labelPart, PAD_X + 12, ty);
+        const labelW = ctx.measureText(labelPart).width;
+        ctx.fillStyle = '#dc2626';
+        ctx.font = `600 10.5px ${baseFont}`;
+        ctx.fillText(valuePart, PAD_X + 12 + labelW, ty);
+      } else {
+        ctx.fillStyle = '#dc2626';
+        ctx.font = `600 10.5px ${baseFont}`;
+        ctx.fillText(dl.text, PAD_X + 12, ty);
+      }
       ty += 14;
     }
   }
@@ -884,36 +907,60 @@ export const exportExactPrintDomToVectorPdf = async (options: {
       })
       .join('\n');
 
+    // Use #fefefe when pure white is requested so Chromium emits an explicit opaque vector
+    // fill path across 100% of every page and Android dark-mode PDF viewers keep it crisp white.
+    const rawBg = (options.backgroundColor || '#ffffff').trim().toLowerCase();
+    const effectiveBg =
+      rawBg === '#fff' || rawBg === '#ffffff' || rawBg === 'white'
+        ? '#fefefe'
+        : options.backgroundColor;
+
     const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="color-scheme" content="light only" />
   <title>${options.fileName.replace(/</g, '&lt;')}</title>
   ${linkTags}
   ${styleTags}
   <style>
     @page {
       size: A4 ${options.orientation};
-      margin: 10mm;
+      margin: 0;
     }
     html, body {
       margin: 0 !important;
       padding: 0 !important;
-      background: ${options.backgroundColor} !important;
+      min-height: 100vh !important;
+      color-scheme: light only !important;
+      background-color: ${effectiveBg} !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
+    .pdf-opaque-page-bg {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background-color: ${effectiveBg} !important;
+      z-index: -1;
+      pointer-events: none;
+    }
     #${options.elementId} {
       display: block !important;
-      padding: 0 !important;
+      position: relative !important;
+      z-index: 1 !important;
+      padding: 10mm !important;
       margin: 0 !important;
-      background: ${options.backgroundColor} !important;
+      box-sizing: border-box !important;
+      background-color: ${effectiveBg} !important;
     }
     thead { display: table-header-group !important; }
     tr { break-inside: avoid !important; page-break-inside: avoid !important; }
   </style>
 </head>
 <body>
+  <div class="pdf-opaque-page-bg"></div>
   <div id="${options.elementId}" class="print-only-container">${sheetEl.innerHTML}</div>
 </body>
 </html>`;

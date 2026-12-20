@@ -9,12 +9,26 @@ import {
   X,
   KeyRound,
   Users,
+  Sun,
+  Sunset,
+  Moon,
+  Clock,
+  Briefcase,
 } from 'lucide-react';
 import {
   authenticateErpUser,
   getActiveFirm,
 } from '../lib/erpStore';
 import type { ErpState, ErpUser, ErpUserRole } from '../lib/erpStore';
+import nationalLogoUrl from '../assets/national-logo.png';
+import {
+  getDailyTimeGreeting,
+  getSalutation,
+  getVoiceWishEnabled,
+  loadGenderPrefs,
+  speakDailyGreeting,
+  type GenderOption,
+} from '../lib/greetingUtils';
 
 interface ErpLoginScreenProps {
   erpState: ErpState;
@@ -22,6 +36,7 @@ interface ErpLoginScreenProps {
   initialUserId?: string;
   onAuthenticated: (nextState: ErpState, user: ErpUser) => void;
   onCancel?: () => void;
+  onOpenFreelancerPortal?: () => void;
 }
 
 const ROLE_BADGE_CLASS: Record<ErpUserRole, string> = {
@@ -37,6 +52,7 @@ export const ErpLoginScreen: React.FC<ErpLoginScreenProps> = ({
   initialUserId,
   onAuthenticated,
   onCancel,
+  onOpenFreelancerPortal,
 }) => {
   const activeFirm = getActiveFirm(erpState);
   const activeUsers = useMemo(
@@ -44,13 +60,19 @@ export const ErpLoginScreen: React.FC<ErpLoginScreenProps> = ({
     [erpState.users]
   );
 
-  const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'staff'>('all');
   const [selectedUserId, setSelectedUserId] = useState<string>(
     () => initialUserId || erpState.activeUserId || activeUsers[0]?.id || ''
   );
+  const [usernameInput, setUsernameInput] = useState('');
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (initialUserId) {
@@ -60,23 +82,64 @@ export const ErpLoginScreen: React.FC<ErpLoginScreenProps> = ({
     }
   }, [initialUserId]);
 
-  const filteredUsers = useMemo(() => {
-    if (roleFilter === 'admin') return activeUsers.filter((u) => u.role === 'Admin');
-    if (roleFilter === 'staff') return activeUsers.filter((u) => u.role !== 'Admin');
-    return activeUsers;
-  }, [activeUsers, roleFilter]);
-
   const selectedUser =
-    activeUsers.find((u) => u.id === selectedUserId) || activeUsers[0] || null;
-  const requiresPin = Boolean((selectedUser?.pin || '').trim());
+    mode === 'modal'
+      ? activeUsers.find((u) => u.id === selectedUserId) || activeUsers[0] || null
+      : null;
+  const requiresPin = mode === 'modal' ? Boolean((selectedUser?.pin || '').trim()) : true;
+
+  const genderPrefs = loadGenderPrefs();
+  const selectedGender: GenderOption =
+    (selectedUser && (selectedUser.gender || genderPrefs[selectedUser.id])) || 'male';
+  const greetingInfo = getDailyTimeGreeting(now);
+  const salutation = getSalutation(selectedGender);
+
+  const GreetingIcon =
+    greetingInfo.period === 'morning'
+      ? Sun
+      : greetingInfo.period === 'afternoon'
+      ? Sunset
+      : Moon;
+
+  const formattedDate = now.toLocaleDateString([], {
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const formattedTime = now.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedUser) return;
     setError(null);
+
+    let targetUser: ErpUser | null = selectedUser;
+    if (mode === 'fullscreen') {
+      const cleanU = usernameInput.trim().replace(/^@/, '').toLowerCase();
+      if (!cleanU) {
+        setError('Enter your username.');
+        return;
+      }
+      targetUser =
+        activeUsers.find(
+          (u) =>
+            (u.username || '').trim().replace(/^@/, '').toLowerCase() === cleanU ||
+            u.name.trim().toLowerCase() === cleanU
+        ) || null;
+      if (!targetUser) {
+        setError('Invalid username or inactive account.');
+        return;
+      }
+    }
+
+    if (!targetUser) return;
     const res = authenticateErpUser(
       erpState,
-      selectedUser.id,
+      targetUser.id,
       pin,
       mode === 'modal' ? 'switch' : 'login'
     );
@@ -84,8 +147,18 @@ export const ErpLoginScreen: React.FC<ErpLoginScreenProps> = ({
       setError(res.error || 'Login failed.');
       return;
     }
+    if (getVoiceWishEnabled()) {
+      const userGender = targetUser.gender || genderPrefs[targetUser.id] || 'male';
+      speakDailyGreeting(
+        greetingInfo.greeting,
+        userGender,
+        targetUser.name,
+        activeFirm.name
+      );
+    }
     setPin('');
-    onAuthenticated(res.nextState, selectedUser);
+    setUsernameInput('');
+    onAuthenticated(res.nextState, targetUser);
   };
 
   if (mode === 'modal' && selectedUser) {
@@ -123,6 +196,19 @@ export const ErpLoginScreen: React.FC<ErpLoginScreenProps> = ({
           </div>
 
           <div className="p-5 space-y-4">
+            {/* Compact Time-Based Greeting */}
+            <div className="px-3 py-2 rounded-xl bg-blue-50 border border-blue-200/80 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-blue-900 font-extrabold text-xs">
+                <GreetingIcon className="h-4 w-4 text-amber-500 shrink-0" />
+                <span>
+                  {greetingInfo.greeting}, {salutation}!
+                </span>
+              </div>
+              <span className="text-[10px] font-mono font-bold text-blue-700">
+                {formattedTime}
+              </span>
+            </div>
+
             {requiresPin ? (
               <div>
                 <label className="block font-bold text-slate-700 mb-1.5">
@@ -192,163 +278,124 @@ export const ErpLoginScreen: React.FC<ErpLoginScreenProps> = ({
         {/* Left Branding & Account Selector */}
         <div className="md:col-span-6 bg-[#141c2e] text-white p-6 flex flex-col justify-between">
           <div className="space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="h-10 w-10 rounded-xl bg-blue-600 flex items-center justify-center shadow-lg shadow-blue-600/30">
-                <ShieldCheck className="h-5 w-5 text-white" />
+            <div className="flex items-center gap-3">
+              <div className="h-11 w-11 rounded-xl bg-white p-1.5 flex items-center justify-center shadow-lg shrink-0">
+                <img
+                  src={nationalLogoUrl}
+                  alt="National Steel Doors & Windows"
+                  className="h-full w-full object-contain"
+                />
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-extrabold tracking-tight truncate">
                   {activeFirm.name}
                 </div>
-                <div className="text-[11px] text-slate-400">ERP & Quotation Suite Login</div>
+                <div className="text-[11px] text-slate-400">ERP &amp; Quotation Suite Login</div>
               </div>
             </div>
 
-            {/* Filter Pills: All / Admin / Users */}
-            <div className="flex items-center gap-1.5 bg-white/5 p-1 rounded-xl border border-white/10">
-              {(
-                [
-                  { id: 'all', label: `All (${activeUsers.length})` },
-                  {
-                    id: 'admin',
-                    label: `Admin (${activeUsers.filter((u) => u.role === 'Admin').length})`,
-                  },
-                  {
-                    id: 'staff',
-                    label: `Users (${activeUsers.filter((u) => u.role !== 'Admin').length})`,
-                  },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setRoleFilter(tab.id)}
-                  className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
-                    roleFilter === tab.id
-                      ? 'bg-blue-600 text-white shadow'
-                      : 'text-slate-300 hover:text-white hover:bg-white/5'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+            <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-2 text-xs text-slate-300 leading-relaxed">
+              <div className="font-extrabold text-white flex items-center gap-2">
+                <Lock className="h-4 w-4 text-blue-400" />
+                Individual Credentials Required
+              </div>
+              <p className="m-0 text-[11px] text-slate-400">
+                Every Admin, Owner, and Staff member must enter their own individual <strong className="text-slate-200">Username</strong> and <strong className="text-slate-200">Password / PIN</strong> to sign in.
+              </p>
             </div>
 
-            {/* Selectable Account Cards */}
-            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-              {filteredUsers.map((u) => {
-                const isSel = selectedUser?.id === u.id;
-                return (
-                  <button
-                    key={u.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedUserId(u.id);
-                      setPin('');
-                      setError(null);
-                    }}
-                    className={`w-full p-3 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-all ${
-                      isSel
-                        ? 'bg-blue-600/20 border-blue-400 shadow-md'
-                        : 'bg-white/5 border-white/10 hover:bg-white/10'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div
-                        className={`h-8 w-8 rounded-full font-extrabold text-xs flex items-center justify-center shrink-0 ${
-                          isSel ? 'bg-blue-500 text-white' : 'bg-slate-700 text-slate-200'
-                        }`}
-                      >
-                        {u.name.slice(0, 1).toUpperCase()}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-white truncate">{u.name}</div>
-                        <div className="text-[10px] text-slate-400 font-mono truncate">
-                          @{u.username || 'user'}
-                        </div>
-                      </div>
-                    </div>
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
-                        ROLE_BADGE_CLASS[u.role]
-                      }`}
-                    >
-                      {u.role}
-                    </span>
-                  </button>
-                );
-              })}
-              {filteredUsers.length === 0 && (
-                <div className="text-xs text-slate-400 py-6 text-center">
-                  No active accounts in this role.
-                </div>
-              )}
-            </div>
+            {mode === 'fullscreen' && onOpenFreelancerPortal && (
+              <button
+                type="button"
+                onClick={onOpenFreelancerPortal}
+                className="w-full py-2.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-400/40 text-blue-300 text-xs font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Briefcase className="h-3.5 w-3.5" />
+                <span>Freelancer Portal Login (Separate System)</span>
+              </button>
+            )}
           </div>
 
           <div className="mt-5 pt-3 border-t border-white/10 text-[10px] text-slate-400 flex items-center gap-1.5">
             <Users className="h-3.5 w-3.5 text-blue-400 shrink-0" />
-            <span>Add or edit Admin & Staff logins in ERP Settings → User Management.</span>
+            <span>Manage Admin &amp; Staff logins in ERP Settings → User Management.</span>
           </div>
         </div>
 
         {/* Right Sign-In Form */}
         <form onSubmit={handleSubmit} className="md:col-span-6 p-7 flex flex-col justify-between bg-white">
-          <div className="space-y-5">
+          <div className="space-y-4">
+            {/* Compact Time-Based Greeting */}
+            <div className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200/80 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <GreetingIcon
+                  className={`h-4 w-4 shrink-0 ${
+                    greetingInfo.period === 'morning'
+                      ? 'text-amber-500'
+                      : greetingInfo.period === 'afternoon'
+                      ? 'text-orange-500'
+                      : 'text-indigo-600'
+                  }`}
+                />
+                <span className="text-xs font-extrabold text-slate-900">
+                  {greetingInfo.greeting}, {salutation}!
+                </span>
+              </div>
+              <div className="flex items-center gap-1 text-[10px] font-mono font-semibold text-slate-600">
+                <Clock className="h-3 w-3 text-blue-600 shrink-0" />
+                <span>
+                  {formattedDate} • {formattedTime}
+                </span>
+              </div>
+            </div>
+
             <div>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-100">
                 <Lock className="h-3 w-3" /> Secure Access
               </span>
-              <h1 className="text-xl font-extrabold text-slate-900 mt-2.5 mb-1">
+              <h1 className="text-xl font-extrabold text-slate-900 mt-2 mb-1">
                 Sign in to continue
               </h1>
               <p className="text-xs text-slate-500 m-0">
-                Select an Admin or Staff account on the left and enter your PIN / Password.
+                Enter your individual Username and Password / PIN.
               </p>
             </div>
 
-            {selectedUser && (
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="h-10 w-10 rounded-full bg-blue-600 text-white font-extrabold text-sm flex items-center justify-center shrink-0">
-                    {selectedUser.name.slice(0, 1).toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-extrabold text-slate-900 truncate">
-                      {selectedUser.name}
-                    </div>
-                    <div className="text-[11px] text-slate-500 truncate">
-                      Username: <span className="font-mono font-semibold">@{selectedUser.username || 'user'}</span>
-                    </div>
-                  </div>
-                </div>
-                <span
-                  className={`text-[10px] font-bold px-2.5 py-1 rounded-full border shrink-0 ${
-                    ROLE_BADGE_CLASS[selectedUser.role]
-                  }`}
-                >
-                  {selectedUser.role}
-                </span>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Username *
+              </label>
+              <div className="relative">
+                <Users className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={usernameInput}
+                  onChange={(e) => {
+                    setUsernameInput(e.target.value);
+                    setError(null);
+                  }}
+                  placeholder="Enter your username"
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 text-sm font-mono text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                />
               </div>
-            )}
+            </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Password / PIN {requiresPin ? '*' : '(Not Required)'}
+                Password / PIN
               </label>
               <div className="relative">
                 <KeyRound className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type={showPin ? 'text' : 'password'}
-                  autoFocus
-                  required={requiresPin}
-                  disabled={!selectedUser}
                   value={pin}
                   onChange={(e) => {
                     setPin(e.target.value);
                     setError(null);
                   }}
-                  placeholder={requiresPin ? 'Enter your PIN or Password' : 'No PIN set — click Sign In'}
+                  placeholder="Enter your password or PIN"
                   className="w-full pl-10 pr-10 py-3 rounded-xl border border-slate-300 text-sm font-mono text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 />
                 <button
@@ -370,16 +417,15 @@ export const ErpLoginScreen: React.FC<ErpLoginScreenProps> = ({
 
             <button
               type="submit"
-              disabled={!selectedUser}
-              className="w-full py-3 rounded-xl bg-[#2563eb] hover:bg-blue-700 disabled:opacity-50 text-white font-extrabold text-sm shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-3 rounded-xl bg-[#2563eb] hover:bg-blue-700 text-white font-extrabold text-sm shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <UserCheck className="h-4 w-4" />
-              <span>Sign In as {selectedUser?.name || 'User'}</span>
+              <span>Sign In</span>
             </button>
           </div>
 
           <div className="mt-6 pt-3 border-t border-slate-100 text-[11px] text-slate-400 text-center">
-            Default Admin PIN: <span className="font-mono font-bold text-slate-600">1234</span> • Add staff accounts in ERP Settings → User Management
+            Enter your individual Username &amp; Password / PIN to sign in.
           </div>
         </form>
       </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
   Users,
@@ -44,11 +44,19 @@ import {
   Share2,
   Award,
   Wallet,
+  FileText,
+  UserCheck,
+  MoreVertical,
+  Briefcase,
 } from 'lucide-react';
+import { FreelancerMonitoringModule } from './FreelancerMonitoringModule';
+import { loadFreelancerStore } from '../lib/freelancerStore';
 import { usePriceMaster } from '../context/PriceMasterContext';
 import {
+  COMPLAINT_DEFECT_CATEGORIES,
   appendAuditLog,
   canUserAccessRecord,
+  createAutoPurchaseReturnFromSaleReturn,
   createBackupSnapshot,
   downloadJsonBackupFile,
   filterRecordsByFirm,
@@ -57,12 +65,20 @@ import {
   getActiveUser,
   getUserNotifications,
   isAdminUser,
+  isOwnerOrAdminUser,
   loadBackupSnapshots,
   markNotificationsReadForUser,
   resetErpTransactionsKeepSettings,
   saveErpState,
 } from '../lib/erpStore';
-import type { ErpParty, ErpPurchaseExpense, ErpSaleSubEntry, ErpState, ErpTaxInvoice } from '../lib/erpStore';
+import type {
+  ErpComplaint,
+  ErpParty,
+  ErpPurchaseExpense,
+  ErpSaleSubEntry,
+  ErpState,
+  ErpTaxInvoice,
+} from '../lib/erpStore';
 import { isWhatsAppApiReady, loadWhatsAppApiConfig } from '../lib/whatsappApi';
 import { getLicenseStatus } from '../lib/license';
 import { W02W_CATALOG, DOOR_FRAME_BASE_CATALOG } from '../data/pricing';
@@ -70,15 +86,30 @@ import { CashBankModule } from './CashBankModule';
 import { ExpensesModule } from './ExpensesModule';
 import { ErpLoginScreen } from './ErpLoginScreen';
 import { SalesPerformanceModule } from './SalesPerformanceModule';
+import { CrmModule } from './CrmModule';
+import { LeadDistributionModule } from './LeadDistributionModule';
+import { ReportsCenter } from './ReportsCenter';
+import {
+  getNotificationSoundEnabled,
+  playNotificationChime,
+  setNotificationSoundEnabled,
+} from '../lib/greetingUtils';
 import type { SavedEstimationRecord, SavedSaleOrderRecord } from '../types/priceMaster';
+import nationalLogoUrl from '../assets/national-logo.png';
 
 export type ErpSidebarSection =
   | 'home'
+  | 'crm'
+  | 'lead_distribution'
+  | 'stationery_store'
   | 'parties'
   | 'items'
   | 'sale'
+  | 'complaint_register'
   | 'sales_performance'
+  | 'freelancer_monitoring'
   | 'reward_claims'
+  | 'advance_verification'
   | 'purchase'
   | 'grow'
   | 'cash_bank'
@@ -90,6 +121,7 @@ export type ErpSidebarSection =
 
 export type ErpReportType =
   | 'sale_report'
+  | 'total_receivable'
   | 'all_transactions'
   | 'daybook'
   | 'party_statement'
@@ -97,8 +129,11 @@ export type ErpReportType =
   | 'estimation_report'
   | 'bank_report'
   | 'cash_report'
+  | 'purchase_report'
   | 'expenses_report'
-  | 'pnl_report';
+  | 'sale_return_report'
+  | 'pnl_report'
+  | 'advance_verification_report';
 
 interface ErpDashboardProps {
   erpState: ErpState;
@@ -149,6 +184,9 @@ interface ErpDashboardProps {
   onOpenChatGpt: () => void;
   onAfterFullReset?: () => void;
   onLockLogout?: () => void;
+  onOpenCrm?: () => void;
+  onOpenLeadDistribution?: () => void;
+  onOpenStationeryStore?: () => void;
 }
 
 const fmtINR = (n: number) =>
@@ -188,25 +226,76 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
   onOpenChatGpt,
   onAfterFullReset,
   onLockLogout,
+  onOpenCrm,
+  onOpenLeadDistribution,
+  onOpenStationeryStore,
 }) => {
   const {
     savedEstimations,
     savedSaleOrders,
     savedCustomProducts,
+    saveSaleOrderToDb,
     clearAllTransactionsFromDb,
   } = usePriceMaster();
 
   const [section, setSection] = useState<ErpSidebarSection>(() => initialSection || 'home');
-  const [saleMenuOpen, setSaleMenuOpen] = useState<boolean>(true);
+  const [freelancerTick, setFreelancerTick] = useState(0);
+  useEffect(() => {
+    const refresh = () => setFreelancerTick((n) => n + 1);
+    window.addEventListener('nsdw-freelancer-store-updated', refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('nsdw-freelancer-store-updated', refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
+  const [saleMenuOpen, setSaleMenuOpen] = useState<boolean>(false);
   const [cashBankMenuOpen, setCashBankMenuOpen] = useState<boolean>(false);
   const [cashBankSubTab, setCashBankSubTab] = useState<'banks' | 'cash'>('banks');
   const [purchaseMenuOpen, setPurchaseMenuOpen] = useState<boolean>(false);
-  const [purchaseSubTab, setPurchaseSubTab] = useState<'expenses' | 'purchases'>('expenses');
+  const [purchaseSubTab, setPurchaseSubTab] = useState<'expenses' | 'purchases' | 'purchase_return'>('expenses');
   const [addExpenseTrigger, setAddExpenseTrigger] = useState<number>(0);
   const [addBankTrigger, setAddBankTrigger] = useState<number>(0);
   const [adjustCashTrigger, setAdjustCashTrigger] = useState<number>(0);
   const [estSearch, setEstSearch] = useState<string>('');
-  const [estPeriodFilter, setEstPeriodFilter] = useState<'all' | 'this_year' | 'this_month'>('this_year');
+  const [estPeriodFilter, setEstPeriodFilter] = useState<
+    'all' | 'today' | 'yesterday' | 'this_week' | 'this_month' | 'this_year' | 'custom'
+  >('this_year');
+  const [saleDateFrom, setSaleDateFrom] = useState<string>(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+  });
+  const [saleDateTo, setSaleDateTo] = useState<string>(() => new Date().toISOString().slice(0, 10));
+
+  const matchesSalePeriodDate = (rawDate?: string) => {
+    const dt = (rawDate || '').slice(0, 10);
+    if (!dt || estPeriodFilter === 'all') return true;
+    const now = new Date();
+    const todayStr = now.toISOString().slice(0, 10);
+    if (estPeriodFilter === 'today') return dt === todayStr;
+    if (estPeriodFilter === 'yesterday') {
+      const y = new Date(now);
+      y.setDate(y.getDate() - 1);
+      return dt === y.toISOString().slice(0, 10);
+    }
+    if (estPeriodFilter === 'this_week') {
+      const w = new Date(now);
+      w.setDate(w.getDate() - 6);
+      return dt >= w.toISOString().slice(0, 10) && dt <= todayStr;
+    }
+    if (estPeriodFilter === 'this_month') {
+      return dt.startsWith(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
+    }
+    if (estPeriodFilter === 'this_year') {
+      return dt.startsWith(String(now.getFullYear()));
+    }
+    if (estPeriodFilter === 'custom') {
+      if (saleDateFrom && dt < saleDateFrom) return false;
+      if (saleDateTo && dt > saleDateTo) return false;
+      return true;
+    }
+    return true;
+  };
   const [saleSubTab, setSaleSubTab] = useState<
     | 'sale_invoices'
     | 'estimate_quotation'
@@ -232,7 +321,328 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     paymentMode: 'Cash',
     notes: '',
   });
+  const [returnOrderId, setReturnOrderId] = useState<string>('');
+  const [returnQtyMap, setReturnQtyMap] = useState<Record<number, number>>({});
+  const [returnOrderSearch, setReturnOrderSearch] = useState<string>('');
+
+  const getOrderItemUnitPrice = (it: SavedSaleOrderRecord['items'][number]) => {
+    const qty = Number(it.qty) || 0;
+    const explicit = Number(it.unitPrice) || Number((it as unknown as { price?: number }).price) || 0;
+    if (explicit > 0) return explicit;
+    return qty > 0 ? (Number(it.total) || 0) / qty : 0;
+  };
+
+  const getOrderReturnSummary = (ord: SavedSaleOrderRecord) => {
+    const linkedReturns = (erpState.saleEntries || []).filter(
+      (e) =>
+        e.firmId === erpState.activeFirmId &&
+        e.kind === 'sale_return' &&
+        e.returnVerificationStatus !== 'rejected' &&
+        (e.sourceOrderId === ord.id ||
+          (Boolean(ord.orderNo) &&
+            (e.sourceOrderNo === ord.orderNo || e.refNo === `CN-${ord.orderNo}`)))
+    );
+    const returnedByItemName: Record<string, number> = {};
+    let totalReturnedAmt = 0;
+    for (const r of linkedReturns) {
+      totalReturnedAmt += Number(r.amount) || 0;
+      for (const ri of r.returnedItems || []) {
+        const key = (ri.itemName || '').trim();
+        returnedByItemName[key] = (returnedByItemName[key] || 0) + (Number(ri.returnQty) || 0);
+      }
+    }
+    const items = ord.items || [];
+    const remainingByIdx: Record<number, number> = {};
+    let totalRemainingQty = 0;
+    items.forEach((it, idx) => {
+      const sold = Number(it.qty) || 0;
+      const already = returnedByItemName[(it.name || '').trim()] || 0;
+      const rem = Math.max(0, sold - already);
+      remainingByIdx[idx] = rem;
+      totalRemainingQty += rem;
+    });
+    const isFullyReturned =
+      linkedReturns.length > 0 &&
+      (items.length === 0
+        ? totalReturnedAmt >= (Number(ord.grandTotal) || 0) - 0.01
+        : totalRemainingQty <= 0);
+    return {
+      linkedReturns,
+      returnedByItemName,
+      remainingByIdx,
+      totalRemainingQty,
+      isFullyReturned,
+    };
+  };
+
+  const openReturnModalForOrder = (ord?: SavedSaleOrderRecord) => {
+    if (ord) {
+      const summary = getOrderReturnSummary(ord);
+      if (summary.isFullyReturned) {
+        showToast(`All items in ${ord.orderNo} have already been returned and cannot be returned again.`);
+        return;
+      }
+      const initialQtyMap: Record<number, number> = {};
+      let initialTotal = 0;
+      const parts: string[] = [];
+      (ord.items || []).forEach((it, idx) => {
+        const rem = summary.remainingByIdx[idx] ?? (Number(it.qty) || 0);
+        const unitPrice = getOrderItemUnitPrice(it);
+        if (rem > 0) {
+          initialQtyMap[idx] = rem;
+          initialTotal += rem * unitPrice;
+          parts.push(`${it.name} × ${rem} qty`);
+        }
+      });
+      setReturnOrderId(ord.id);
+      setReturnQtyMap(initialQtyMap);
+      setReturnOrderSearch('');
+      setSaleEntryForm({
+        partyName: ord.client || 'Walk-in Client',
+        phone: ord.phone || '',
+        refNo: `CN-${ord.orderNo || 'SO'}`,
+        date: new Date().toISOString().slice(0, 10),
+        amount: initialTotal > 0 ? String(Number(initialTotal.toFixed(2))) : String(Number(ord.grandTotal) || ''),
+        paymentMode: 'Cash',
+        notes:
+          parts.length > 0
+            ? `Return from ${ord.orderNo}: ${parts.join(', ')}`
+            : `Return against ${ord.orderNo}`,
+      });
+    } else {
+      setReturnOrderId('');
+      setReturnQtyMap({});
+      setReturnOrderSearch('');
+      setSaleEntryForm({
+        partyName: '',
+        phone: '',
+        refNo: '',
+        date: new Date().toISOString().slice(0, 10),
+        amount: '',
+        paymentMode: 'Cash',
+        notes: '',
+      });
+    }
+    setShowSaleEntryModal('sale_return');
+  };
+
+  // ==================== COMPLAINT REGISTER STATE & HANDLERS ====================
+  const [showComplaintModal, setShowComplaintModal] = useState(false);
+  const [complaintOrderSearch, setComplaintOrderSearch] = useState('');
+  const [complaintOrderId, setComplaintOrderId] = useState('');
+  const [complaintQtyMap, setComplaintQtyMap] = useState<Record<number, number>>({});
+  const [complaintIssues, setComplaintIssues] = useState<Array<{ category: string; issue: string }>>([]);
+  const [complaintImages, setComplaintImages] = useState<string[]>([]);
+  const [complaintFilterStatus, setComplaintFilterStatus] = useState<'ALL' | ErpComplaint['status']>('ALL');
+  const [complaintFilterCategory, setComplaintFilterCategory] = useState<string>('ALL');
+  const [complaintSearch, setComplaintSearch] = useState('');
+  const [complaintForm, setComplaintForm] = useState({
+    partyName: '',
+    phone: '',
+    place: '',
+    date: new Date().toISOString().slice(0, 10),
+    defectCategory: COMPLAINT_DEFECT_CATEGORIES[0].category,
+    defectIssue: COMPLAINT_DEFECT_CATEGORIES[0].issues[0],
+    priority: 'Medium' as ErpComplaint['priority'],
+    resolutionAction: 'Pending Inspection',
+    notes: '',
+  });
+
+  const openComplaintModalForOrder = (ord?: SavedSaleOrderRecord) => {
+    setComplaintOrderSearch('');
+    setComplaintIssues([]);
+    setComplaintImages([]);
+    if (ord) {
+      const nextMap: Record<number, number> = {};
+      const parts: string[] = [];
+      (ord.items || []).forEach((it, idx) => {
+        const sold = Number(it.qty) || 0;
+        if (sold > 0) {
+          nextMap[idx] = 1;
+          parts.push(`${it.name} × 1 qty`);
+        }
+      });
+      setComplaintOrderId(ord.id);
+      setComplaintQtyMap(nextMap);
+      setComplaintForm({
+        partyName: ord.client || 'Walk-in Client',
+        phone: ord.phone || '',
+        place: (ord as unknown as { place?: string; sitePlace?: string; address?: string }).place ||
+          (ord as unknown as { sitePlace?: string }).sitePlace ||
+          (ord as unknown as { address?: string }).address ||
+          '',
+        date: new Date().toISOString().slice(0, 10),
+        defectCategory: COMPLAINT_DEFECT_CATEGORIES[0].category,
+        defectIssue: COMPLAINT_DEFECT_CATEGORIES[0].issues[0],
+        priority: 'Medium',
+        resolutionAction: 'Pending Inspection',
+        notes: parts.length > 0 ? `Complaint on ${ord.orderNo}: ${parts.join(', ')}` : `Complaint on ${ord.orderNo}`,
+      });
+    } else {
+      setComplaintOrderId('');
+      setComplaintQtyMap({});
+      setComplaintForm({
+        partyName: '',
+        phone: '',
+        place: '',
+        date: new Date().toISOString().slice(0, 10),
+        defectCategory: COMPLAINT_DEFECT_CATEGORIES[0].category,
+        defectIssue: COMPLAINT_DEFECT_CATEGORIES[0].issues[0],
+        priority: 'Medium',
+        resolutionAction: 'Pending Inspection',
+        notes: '',
+      });
+    }
+    setShowComplaintModal(true);
+  };
+
+  const handleUploadComplaintImages = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const compressImage = (file: File): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Read failed'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => resolve(String(reader.result || ''));
+          img.onload = () => {
+            const maxDim = 900;
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(String(reader.result || ''));
+              return;
+            }
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/jpeg', 0.78));
+          };
+          img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+      });
+    const list = Array.from(files).slice(0, 6);
+    const urls = await Promise.all(list.map(compressImage));
+    setComplaintImages((prev) => [...prev, ...urls.filter(Boolean)].slice(0, 8));
+  };
+
+  const handleSaveComplaint = (e: React.FormEvent) => {
+    e.preventDefault();
+    const linkedOrd = complaintOrderId
+      ? firmSaleOrders.find((o) => o.id === complaintOrderId)
+      : undefined;
+    const affectedItems = linkedOrd
+      ? (linkedOrd.items || [])
+          .map((it, idx) => {
+            const sold = Number(it.qty) || 0;
+            const affQty = Math.min(sold, Math.max(0, Number(complaintQtyMap[idx]) || 0));
+            const unitPrice = getOrderItemUnitPrice(it);
+            return {
+              itemName: it.name || 'Item',
+              soldQty: sold,
+              affectedQty: affQty,
+              unitPrice,
+              affectedAmount: Number((affQty * unitPrice).toFixed(2)),
+            };
+          })
+          .filter((x) => x.affectedQty > 0)
+      : undefined;
+
+    const finalIssues =
+      complaintIssues.length > 0
+        ? complaintIssues
+        : [{ category: complaintForm.defectCategory, issue: complaintForm.defectIssue }];
+    const primaryIssue = finalIssues[0];
+
+    const firmComplaintsAll = (erpState.complaints || []).filter(
+      (c) => c.firmId === erpState.activeFirmId
+    );
+    const complaintNo = `CMP-${String(firmComplaintsAll.length + 1).padStart(3, '0')}`;
+    const newComplaint: ErpComplaint = {
+      id: `cmp-${Date.now()}`,
+      firmId: erpState.activeFirmId,
+      owner_id: activeUser.id,
+      owner_name: activeUser.name,
+      complaintNo,
+      date: complaintForm.date,
+      partyName: complaintForm.partyName.trim() || linkedOrd?.client || 'Walk-in Client',
+      phone: complaintForm.phone.trim() || linkedOrd?.phone || '',
+      place: complaintForm.place.trim(),
+      sourceOrderId: linkedOrd?.id,
+      sourceOrderNo: linkedOrd?.orderNo,
+      defectCategory: primaryIssue.category,
+      defectIssue: finalIssues.map((x) => x.issue).join(', '),
+      defectItems: finalIssues,
+      affectedItems: affectedItems && affectedItems.length > 0 ? affectedItems : undefined,
+      priority: complaintForm.priority,
+      status: 'Open',
+      resolutionAction: complaintForm.resolutionAction,
+      notes: complaintForm.notes.trim(),
+      images: complaintImages.length > 0 ? complaintImages : undefined,
+      createdAt: new Date().toISOString(),
+    };
+
+    let next: ErpState = {
+      ...erpState,
+      complaints: [newComplaint, ...(erpState.complaints || [])],
+    };
+    next = appendAuditLog(
+      next,
+      'Complaint Register',
+      'Registered Complaint',
+      `${complaintNo} (${newComplaint.defectCategory}: ${newComplaint.defectIssue}) — ${newComplaint.partyName}`
+    );
+    saveErpState(next);
+    onChangeErpState(next);
+    setShowComplaintModal(false);
+    setSection('complaint_register');
+    showToast(`Complaint ${complaintNo} registered!`);
+  };
+
+  const handleUpdateComplaintStatus = (id: string, status: ErpComplaint['status']) => {
+    const nowIso = new Date().toISOString();
+    let next: ErpState = {
+      ...erpState,
+      complaints: (erpState.complaints || []).map((c) =>
+        c.id === id ? { ...c, status, updatedAt: nowIso } : c
+      ),
+    };
+    const target = (erpState.complaints || []).find((c) => c.id === id);
+    next = appendAuditLog(
+      next,
+      'Complaint Register',
+      'Updated Status',
+      `${target?.complaintNo || id} -> ${status}`
+    );
+    saveErpState(next);
+    onChangeErpState(next);
+    showToast(`Complaint ${target?.complaintNo || ''} marked ${status}`);
+  };
+
+  const handleDeleteComplaint = (id: string) => {
+    if (!activeUser.permissions.canDeleteRecords) {
+      showToast(`Permission denied: ${activeUser.role} role cannot delete complaints.`);
+      return;
+    }
+    const target = (erpState.complaints || []).find((c) => c.id === id);
+    let next: ErpState = {
+      ...erpState,
+      complaints: (erpState.complaints || []).filter((c) => c.id !== id),
+    };
+    next = appendAuditLog(
+      next,
+      'Complaint Register',
+      'Deleted Complaint',
+      `${target?.complaintNo || id}`
+    );
+    saveErpState(next);
+    onChangeErpState(next);
+    showToast(`Deleted complaint ${target?.complaintNo || ''}`);
+  };
   const [activeReport, setActiveReport] = useState<ErpReportType>('sale_report');
+  const [openComplaintActionId, setOpenComplaintActionId] = useState<string | null>(null);
   const [globalSearch, setGlobalSearch] = useState('');
   const [showQuickActions, setShowQuickActions] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -253,7 +663,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
   // Add Purchase / Expense Modal
   const [showPurchaseModal, setShowPurchaseModal] = useState(false);
   const [purchaseForm, setPurchaseForm] = useState({
-    type: 'purchase' as 'purchase' | 'expense',
+    type: 'purchase' as 'purchase' | 'expense' | 'purchase_return',
     partyName: '',
     phone: '',
     category: 'Raw Material (Tata GI Sheets)',
@@ -267,6 +677,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
 
   // Add Party Modal
   const [showPartyModal, setShowPartyModal] = useState(false);
+  const [partiesSearch, setPartiesSearch] = useState('');
   const [partyForm, setPartyForm] = useState({
     name: '',
     type: 'customer' as 'customer' | 'supplier',
@@ -323,9 +734,22 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
   const activeFirm = getActiveFirm(erpState);
   const activeUser = getActiveUser(erpState);
   const isAdmin = isAdminUser(activeUser);
+  const isOwnerOrAdmin = isOwnerOrAdminUser(activeUser);
 
-  // Immediately guard Admin-only sections & financial reports if role switches to Sales
+  // Immediately guard Admin-only sections & financial reports if role switches to Sales or Owner
   useEffect(() => {
+    if (
+      activeUser.role === 'Owner' &&
+      (section === 'purchase' ||
+        section === 'cash_bank' ||
+        section === 'backup' ||
+        section === 'reward_claims' ||
+        section === 'advance_verification' ||
+        section === 'sales_performance' ||
+        section === 'lead_distribution')
+    ) {
+      setSection('home');
+    }
     if (
       activeUser.role === 'Sales' &&
       (section === 'purchase' ||
@@ -354,6 +778,99 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     () => userNotifications.filter((n) => !n.read).length,
     [userNotifications]
   );
+  const [unreadCrmLeadCount, setUnreadCrmLeadCount] = useState<number>(0);
+  const [crmHomeStats, setCrmHomeStats] = useState<{
+    total: number;
+    newOrUnread: number;
+    quoted: number;
+    closed: number;
+  }>({ total: 0, newOrUnread: 0, quoted: 0, closed: 0 });
+  const [leadDistHomeStats, setLeadDistHomeStats] = useState<{
+    total: number;
+    assigned: number;
+    pending: number;
+    adSpend: number;
+  }>({ total: 0, assigned: 0, pending: 0, adSpend: 0 });
+
+  useEffect(() => {
+    const computeUnread = () => {
+      try {
+        const raw = localStorage.getItem('leads');
+        if (!raw) {
+          setUnreadCrmLeadCount(0);
+          setCrmHomeStats({ total: 0, newOrUnread: 0, quoted: 0, closed: 0 });
+        } else {
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed)) {
+            setUnreadCrmLeadCount(0);
+            setCrmHomeStats({ total: 0, newOrUnread: 0, quoted: 0, closed: 0 });
+          } else {
+            const scoped = parsed.filter((l: Record<string, unknown>) => {
+              if (!l) return false;
+              if (isAdmin) return true;
+              return String(l.owner_id || '') === activeUser.id;
+            });
+            const unreadCount = scoped.filter((l: Record<string, unknown>) => Boolean(l.isUnread)).length;
+            const newOrUnread = scoped.filter(
+              (l: Record<string, unknown>) => Boolean(l.isUnread) || l.status === 'New'
+            ).length;
+            const quoted = scoped.filter(
+              (l: Record<string, unknown>) =>
+                l.status === 'Quote Sended' ||
+                l.status === 'Quote Sent' ||
+                l.status === 'Quote Revised'
+            ).length;
+            const closed = scoped.filter((l: Record<string, unknown>) => l.status === 'Closed').length;
+            setUnreadCrmLeadCount(unreadCount);
+            setCrmHomeStats({ total: scoped.length, newOrUnread, quoted, closed });
+          }
+        }
+      } catch {
+        setUnreadCrmLeadCount(0);
+        setCrmHomeStats({ total: 0, newOrUnread: 0, quoted: 0, closed: 0 });
+      }
+
+      try {
+        const rawDist = localStorage.getItem('NSDW_LEAD_DISTRIBUTION_RECORDS_V1');
+        if (rawDist) {
+          const parsedDist = JSON.parse(rawDist);
+          const distLeads = Array.isArray(parsedDist?.leads) ? parsedDist.leads : [];
+          const assigned = distLeads.filter((l: Record<string, unknown>) => Boolean(l?.assignedToId)).length;
+          const pending = distLeads.length - assigned;
+          const distCostTxs = Array.isArray(parsedDist?.leadCostTxs) ? parsedDist.leadCostTxs : [];
+          const adSpend = distCostTxs.reduce(
+            (s: number, t: Record<string, unknown>) => s + (Number(t?.amount) || 0),
+            0
+          );
+          setLeadDistHomeStats({ total: distLeads.length, assigned, pending, adSpend });
+        } else {
+          setLeadDistHomeStats({ total: 0, assigned: 0, pending: 0, adSpend: 0 });
+        }
+      } catch {
+        setLeadDistHomeStats({ total: 0, assigned: 0, pending: 0, adSpend: 0 });
+      }
+    };
+    computeUnread();
+    window.addEventListener('storage', computeUnread);
+    window.addEventListener('focus', computeUnread);
+    window.addEventListener('nsdw-crm-leads-updated', computeUnread);
+    return () => {
+      window.removeEventListener('storage', computeUnread);
+      window.removeEventListener('focus', computeUnread);
+      window.removeEventListener('nsdw-crm-leads-updated', computeUnread);
+    };
+  }, [activeUser.id, isAdmin, section]);
+  const [notifSoundOn, setNotifSoundOn] = useState<boolean>(() =>
+    getNotificationSoundEnabled()
+  );
+  const lastUnreadNotifKeyRef = useRef<string>('');
+  useEffect(() => {
+    const key = `${activeUser.id}:${unreadNotifCount}`;
+    if (unreadNotifCount > 0 && lastUnreadNotifKeyRef.current !== key) {
+      playNotificationChime();
+    }
+    lastUnreadNotifKeyRef.current = key;
+  }, [activeUser.id, unreadNotifCount]);
   const pendingRewardClaimsCount = useMemo(
     () =>
       (erpState.rewardClaims || []).filter(
@@ -366,9 +883,9 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
   const waReady = isWhatsAppApiReady(waCfg);
   const license = getLicenseStatus();
 
-  // Admin-only staff filter ('ALL' = entire company, or specific user.id)
+  // Admin / Owner staff filter ('ALL' = entire company, or specific user.id)
   const [adminStaffFilter, setAdminStaffFilter] = useState<string>('ALL');
-  const effectiveOwnerFilter = isAdmin && adminStaffFilter !== 'ALL' ? adminStaffFilter : null;
+  const effectiveOwnerFilter = isOwnerOrAdmin && adminStaffFilter !== 'ALL' ? adminStaffFilter : null;
 
   // All firm-level estimations & sale orders (already RBAC-isolated by PriceMasterContext for Sales)
   const allFirmEstimations = useMemo(
@@ -423,9 +940,9 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     [erpState.parties, erpState.activeFirmId, activeUser, effectiveOwnerFilter]
   );
 
-  // Admin Staff Performance Summary (one company DB, grouped by owner_id)
+  // Admin & Owner Staff Performance Summary (one company DB, grouped by owner_id)
   const staffPerformance = useMemo(() => {
-    if (!isAdmin) return [];
+    if (!isOwnerOrAdmin) return [];
     return erpState.users.map((u) => {
       const ests = allFirmEstimations.filter((e) => e.owner_id === u.id);
       const orders = allFirmSaleOrders.filter((o) => o.owner_id === u.id);
@@ -445,7 +962,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
         customerCount: customers.size,
       };
     });
-  }, [isAdmin, erpState.users, erpState.parties, erpState.activeFirmId, allFirmEstimations, allFirmSaleOrders]);
+  }, [isOwnerOrAdmin, erpState.users, erpState.parties, erpState.activeFirmId, allFirmEstimations, allFirmSaleOrders]);
   const firmBanks = useMemo(
     () => erpState.bankAccounts.filter((b) => b.firmId === erpState.activeFirmId),
     [erpState.bankAccounts, erpState.activeFirmId]
@@ -1218,7 +1735,10 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       (s, p) => s + (Number(p.totalAmount) || 0),
       0
     );
-    const totalPurchases = autoOrderPurchasesTotal + manualPurchasesTotal;
+    const purchaseReturnsTotal = firmPurchases
+      .filter((p) => p.type === 'purchase_return' && matchesReportDate(p.date))
+      .reduce((s, p) => s + (Number(p.totalAmount) || 0), 0);
+    const totalPurchases = autoOrderPurchasesTotal + manualPurchasesTotal - purchaseReturnsTotal;
     const grossProfit = netRevenue - totalPurchases;
 
     const opExpenses = firmPurchases.filter(
@@ -1494,6 +2014,36 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       sale_return: 'Sale Return / Credit Note',
     };
     const sameKindCount = firmSaleEntries.filter((x) => x.kind === showSaleEntryModal).length;
+    const linkedReturnOrder =
+      showSaleEntryModal === 'sale_return' && returnOrderId
+        ? firmSaleOrders.find((o) => o.id === returnOrderId)
+        : undefined;
+    const returnSummary = linkedReturnOrder ? getOrderReturnSummary(linkedReturnOrder) : null;
+    if (linkedReturnOrder && returnSummary?.isFullyReturned) {
+      showToast(`All products in ${linkedReturnOrder.orderNo} are already returned and cannot be returned again.`);
+      return;
+    }
+    const returnedItems = linkedReturnOrder
+      ? (linkedReturnOrder.items || [])
+          .map((it, idx) => {
+            const maxAllowed = returnSummary ? (returnSummary.remainingByIdx[idx] ?? 0) : (Number(it.qty) || 0);
+            const retQty = Math.min(maxAllowed, Math.max(0, Number(returnQtyMap[idx]) || 0));
+            const unitPrice = getOrderItemUnitPrice(it);
+            return {
+              itemName: it.name || 'Item',
+              soldQty: Number(it.qty) || 0,
+              returnQty: retQty,
+              unitPrice,
+              returnAmount: Number((retQty * unitPrice).toFixed(2)),
+            };
+          })
+          .filter((x) => x.returnQty > 0)
+      : undefined;
+    if (linkedReturnOrder && (linkedReturnOrder.items || []).length > 0 && (!returnedItems || returnedItems.length === 0)) {
+      showToast('No remaining returnable quantity selected for this order.');
+      return;
+    }
+
     const entry: ErpSaleSubEntry = {
       id: `sale-entry-${Date.now()}`,
       firmId: erpState.activeFirmId,
@@ -1508,12 +2058,45 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       date: saleEntryForm.date,
       amount: amt,
       paymentMode: saleEntryForm.paymentMode,
+      sourceOrderId: linkedReturnOrder?.id,
+      sourceOrderNo: linkedReturnOrder?.orderNo,
+      returnedItems: returnedItems && returnedItems.length > 0 ? returnedItems : undefined,
+      returnVerificationStatus:
+        showSaleEntryModal === 'sale_return'
+          ? activeUser.role === 'Admin'
+            ? 'verified'
+            : 'pending'
+          : undefined,
+      returnVerifiedBy:
+        showSaleEntryModal === 'sale_return' && activeUser.role === 'Admin'
+          ? activeUser.name
+          : undefined,
+      returnVerifiedAt:
+        showSaleEntryModal === 'sale_return' && activeUser.role === 'Admin'
+          ? new Date().toISOString()
+          : undefined,
       notes: saleEntryForm.notes.trim(),
       createdAt: new Date().toISOString(),
     };
 
+    if (linkedReturnOrder && activeUser.role === 'Admin') {
+      const nextBal = Math.max(0, Number(((Number(linkedReturnOrder.balanceDue) || 0) - amt).toFixed(2)));
+      saveSaleOrderToDb({
+        ...linkedReturnOrder,
+        balanceDue: nextBal,
+      });
+    }
+
+    const autoPurchaseReturn =
+      showSaleEntryModal === 'sale_return' && activeUser.role === 'Admin'
+        ? createAutoPurchaseReturnFromSaleReturn(erpState, entry, linkedReturnOrder)
+        : null;
+
     let next: ErpState = {
       ...erpState,
+      purchases: autoPurchaseReturn
+        ? [autoPurchaseReturn, ...(erpState.purchases || [])]
+        : erpState.purchases,
       saleEntries: [entry, ...(erpState.saleEntries || [])],
     };
     next = appendAuditLog(
@@ -1527,6 +2110,9 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     setSaleSubTab(showSaleEntryModal);
     setSection('sale');
     setShowSaleEntryModal(null);
+    setReturnOrderId('');
+    setReturnQtyMap({});
+    setReturnOrderSearch('');
     setSaleEntryForm({
       partyName: '',
       phone: '',
@@ -1560,7 +2146,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       category: purchaseForm.category,
       billNo:
         purchaseForm.billNo.trim() ||
-        `${activeSettings.transaction.purchasePrefix}${String(firmPurchases.length + 1).padStart(3, '0')}`,
+        `${purchaseForm.type === 'purchase_return' ? 'PR-' : activeSettings.transaction.purchasePrefix}${String(firmPurchases.length + 1).padStart(3, '0')}`,
       date: purchaseForm.date,
       totalAmount: total,
       paidAmount: paid,
@@ -1578,7 +2164,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     next = appendAuditLog(
       next,
       'Purchase & Expense',
-      `Added ${entry.type === 'purchase' ? 'Purchase' : 'Expense'}`,
+      `Added ${entry.type === 'purchase' ? 'Purchase' : entry.type === 'purchase_return' ? 'Purchase Return' : 'Expense'}`,
       `${entry.billNo} — ${entry.partyName} (₹${fmtINR(entry.totalAmount)})`
     );
     saveErpState(next);
@@ -1620,9 +2206,10 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       return;
     }
     const target = erpState.purchases.find((p) => p.id === id);
-    const nextIgnored = target?.sourceOrderId
-      ? Array.from(new Set([...(erpState.ignoredOrderPurchaseIds || []), target.sourceOrderId]))
-      : erpState.ignoredOrderPurchaseIds || [];
+    const nextIgnored =
+      target?.type === 'purchase' && target?.sourceOrderId
+        ? Array.from(new Set([...(erpState.ignoredOrderPurchaseIds || []), target.sourceOrderId]))
+        : erpState.ignoredOrderPurchaseIds || [];
     let next: ErpState = {
       ...erpState,
       purchases: erpState.purchases.filter((p) => p.id !== id),
@@ -1632,6 +2219,52 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     saveErpState(next);
     onChangeErpState(next);
     showToast('Entry removed.');
+  };
+
+  const handleDeleteSaleEntry = (entry: ErpSaleSubEntry) => {
+    if (!activeUser.permissions.canDeleteRecords) {
+      showToast(`Permission denied: ${activeUser.role} role cannot delete records.`);
+      return;
+    }
+    if (entry.kind === 'sale_return' && entry.returnVerificationStatus !== 'pending' && entry.returnVerificationStatus !== 'rejected') {
+      const linkedOrd = allFirmSaleOrders.find(
+        (o) => (entry.sourceOrderId && o.id === entry.sourceOrderId) || (entry.sourceOrderNo && o.orderNo === entry.sourceOrderNo)
+      );
+      if (linkedOrd) {
+        const maxBal = Math.max(0, Number(linkedOrd.grandTotal) - (Number(linkedOrd.advancePaid) || 0));
+        const restoredBal = Math.min(maxBal, Number(((Number(linkedOrd.balanceDue) || 0) + (Number(entry.amount) || 0)).toFixed(2)));
+        saveSaleOrderToDb({ ...linkedOrd, balanceDue: restoredBal });
+      }
+    }
+    const nextPurchases = (erpState.purchases || []).filter((p) => {
+      if (p.type !== 'purchase_return') return true;
+      if (p.sourceReturnId === entry.id || p.id === `pr-${entry.id}`) return false;
+      if (!p.sourceReturnId) {
+        if (entry.sourceOrderId && p.sourceOrderId === entry.sourceOrderId) return false;
+        if (entry.sourceOrderNo && p.sourceOrderNo === entry.sourceOrderNo) return false;
+        if (
+          p.billNo === `PR-${entry.refNo}` ||
+          (entry.sourceOrderNo && p.billNo === `PR-${entry.sourceOrderNo}`)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+    let next: ErpState = {
+      ...erpState,
+      saleEntries: (erpState.saleEntries || []).filter((s) => s.id !== entry.id),
+      purchases: nextPurchases,
+    };
+    next = appendAuditLog(
+      next,
+      'Sale',
+      `Deleted ${entry.kind === 'sale_return' ? 'Sale Return' : entry.kind}`,
+      `${entry.refNo} — ${entry.partyName} (₹${fmtINR(entry.amount)})`
+    );
+    saveErpState(next);
+    onChangeErpState(next);
+    showToast(`Deleted ${entry.refNo}${entry.kind === 'sale_return' ? ' & linked Purchase Return' : ''}.`);
   };
 
   const handleSaveParty = (e: React.FormEvent) => {
@@ -1763,10 +2396,55 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     adminOnly?: boolean;
   }> = [
     { id: 'home', label: 'Home', icon: Home },
+    {
+      id: 'crm',
+      label: 'CRM',
+      icon: UserCheck,
+      badge: unreadCrmLeadCount > 0 ? String(unreadCrmLeadCount) : undefined,
+    },
+    { id: 'lead_distribution', label: 'Lead Distribution', icon: Share2, adminOnly: true },
+    {
+      id: 'stationery_store',
+      label: 'Stationery Store',
+      icon: ClipboardCheck,
+      badge: (() => {
+        if (!isAdmin) return undefined;
+        const cnt = (erpState.stationeryRequests || []).filter(
+          (r) => r.status === 'pending' && (!r.firmId || r.firmId === erpState.activeFirmId)
+        ).length;
+        return cnt > 0 ? String(cnt) : undefined;
+      })(),
+    },
     { id: 'parties', label: 'Parties', icon: Users, badge: String(mergedParties.length) },
     { id: 'items', label: 'Items', icon: Package },
     { id: 'sale', label: 'Sale', icon: TrendingUp, badge: String(firmSaleOrders.length + firmEstimations.length) },
-    { id: 'sales_performance', label: isAdmin ? 'Sales Performance' : 'My Performance', icon: Award },
+    { id: 'purchase', label: 'Purchase & Expense', icon: ShoppingCart, adminOnly: true },
+    {
+      id: 'complaint_register',
+      label: 'Complaint Register',
+      icon: AlertTriangle,
+      badge: (() => {
+        const cnt = (erpState.complaints || []).filter(
+          (c) =>
+            c.firmId === erpState.activeFirmId &&
+            canUserAccessRecord(activeUser, c.owner_id) &&
+            (c.status === 'Open' || c.status === 'In Progress')
+        ).length;
+        return cnt > 0 ? String(cnt) : undefined;
+      })(),
+    },
+    { id: 'sales_performance', label: isOwnerOrAdmin ? 'Sales Performance' : 'My Performance', icon: Award },
+    {
+      id: 'freelancer_monitoring',
+      label: 'Freelancer Monitoring',
+      icon: Briefcase,
+      badge: (() => {
+        void freelancerTick;
+        const cnt = loadFreelancerStore().sales.filter((s) => s.verifiedStatus === 'pending').length;
+        return cnt > 0 ? String(cnt) : undefined;
+      })(),
+      adminOnly: true,
+    },
     {
       id: 'reward_claims',
       label: 'Reward Claim Requests',
@@ -1774,7 +2452,20 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       badge: pendingRewardClaimsCount > 0 ? String(pendingRewardClaimsCount) : undefined,
       adminOnly: true,
     },
-    { id: 'purchase', label: 'Purchase & Expense', icon: ShoppingCart, adminOnly: true },
+    {
+      id: 'advance_verification',
+      label: 'Advance Verification',
+      icon: CheckCircle2,
+      badge: (() => {
+        const cnt = allFirmSaleOrders.filter(
+          (o) =>
+            o.advanceVerificationStatus === 'pending' ||
+            (o.paymentHistory || []).some((p) => p.verificationStatus === 'pending')
+        ).length;
+        return cnt > 0 ? String(cnt) : undefined;
+      })(),
+      adminOnly: true,
+    },
     { id: 'grow', label: 'Grow Your Business', icon: Rocket },
     { id: 'cash_bank', label: 'Cash & Bank', icon: Landmark, adminOnly: true },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
@@ -1784,8 +2475,24 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     { id: 'settings_trigger', label: 'Settings', icon: Settings, adminOnly: true },
     { id: 'plans', label: 'Plans & Pricing', icon: Crown },
   ];
+  const isSuggestedFreelancerVerifier = (loadFreelancerStore().authorizedVerifierUserIds || []).includes(
+    activeUser.id
+  );
+  const canAccessFreelancerMonitoring = isAdmin || isSuggestedFreelancerVerifier;
   const SIDEBAR_ITEMS = ALL_SIDEBAR_ITEMS.filter(
-    (item) => !(activeUser.role === 'Sales' && item.adminOnly)
+    (item) =>
+      !(item.id === 'lead_distribution' && !isAdmin) &&
+      !(item.id === 'freelancer_monitoring' && !canAccessFreelancerMonitoring) &&
+      !(
+        activeUser.role === 'Owner' &&
+        ((item.adminOnly && !(item.id === 'freelancer_monitoring' && canAccessFreelancerMonitoring)) ||
+          item.id === 'sales_performance')
+      ) &&
+      !(
+        activeUser.role === 'Sales' &&
+        item.adminOnly &&
+        !(item.id === 'freelancer_monitoring' && canAccessFreelancerMonitoring)
+      )
   );
 
   const ALL_REPORTS: Array<{
@@ -1802,6 +2509,13 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       desc: 'Confirmed sale orders & revenue',
       count: `${firmSaleOrders.length} Orders`,
       accent: 'text-blue-600 bg-blue-50 border-blue-200',
+    },
+    {
+      id: 'total_receivable',
+      title: 'Total Receivable',
+      desc: 'Open customer orders with balance due',
+      count: `${firmSaleOrders.filter((o) => o.balanceDue > 0).length} Open`,
+      accent: 'text-emerald-600 bg-emerald-50 border-emerald-200',
     },
     {
       id: 'all_transactions',
@@ -1870,24 +2584,34 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       accent: 'text-purple-700 bg-purple-50 border-purple-200',
       adminOnly: true,
     },
+    {
+      id: 'advance_verification_report',
+      title: 'Advance Verification Report',
+      desc: 'Pending, verified & rejected advance payments',
+      count: `${allFirmSaleOrders.filter((o) => Number(o.advancePaid) > 0 && o.advanceVerificationStatus === 'pending').length} Pending`,
+      accent: 'text-amber-700 bg-amber-50 border-amber-200',
+      adminOnly: true,
+    },
   ];
   const MOST_USED_REPORTS = ALL_REPORTS.filter(
     (r) => !(activeUser.role === 'Sales' && r.adminOnly)
   );
 
   return (
-    <div className="min-h-screen flex bg-[#f4f6fa] text-slate-900">
-      {/* ==================== DARK NAVY ERP LEFT SIDEBAR ==================== */}
-      <aside className="w-60 shrink-0 bg-[#151d30] text-slate-100 flex flex-col border-r border-slate-800 select-none">
+    <div className="min-h-screen flex bg-[#f3f6fc] text-[#182235]">
+      {/* ==================== DARK NAVY ERP LEFT SIDEBAR (STORE PRO THEME) ==================== */}
+      <aside className="w-60 shrink-0 bg-[#1e2235] text-slate-200 flex flex-col border-r border-white/10 select-none">
         {/* Firm Switcher Header */}
-        <div className="px-4 py-3.5 border-b border-slate-800/90 bg-[#101726]">
-          <div className="flex items-center gap-2.5 mb-2">
-            <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center font-black text-white text-sm shadow">
-              {activeFirm.name.slice(0, 2).toUpperCase()}
-            </div>
+        <div className="px-4 py-4 border-b border-white/10 bg-[#1e2235]">
+          <div className="flex items-center gap-2.5 mb-2.5">
+            <img
+              src={nationalLogoUrl}
+              alt={activeFirm.name}
+              className="h-9 w-9 rounded-xl object-contain bg-white p-1 shrink-0 shadow-lg shadow-indigo-500/20"
+            />
             <div className="min-w-0 flex-1">
               <div className="text-xs font-extrabold text-white truncate">{activeFirm.name}</div>
-              <div className="text-[10px] text-slate-400 truncate">ERP Business Suite</div>
+              <div className="text-[10px] tracking-wide text-slate-300/75 uppercase truncate">ERP Business Suite</div>
             </div>
           </div>
           {erpState.firms.length > 1 ? (
@@ -1902,7 +2626,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 </option>
               ))}
             </select>
-          ) : (
+          ) : isAdmin ? (
             <button
               type="button"
               onClick={() => onOpenErpSettings('multi_firm')}
@@ -1913,7 +2637,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
               </span>
               <span>+ Add</span>
             </button>
-          )}
+          ) : null}
         </div>
 
         {/* Navigation Links */}
@@ -1934,14 +2658,19 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 onPlus: () => void;
               }> = [
                 {
-                  id: 'sale_invoices',
-                  label: 'Sale Invoices',
-                  onPlus: onNewSaleOrder,
-                },
-                {
                   id: 'estimate_quotation',
                   label: 'Estimate/ Quotation',
                   onPlus: onNewEstimation,
+                },
+                {
+                  id: 'sale_order',
+                  label: 'Sale Order',
+                  onPlus: onNewSaleOrder,
+                },
+                {
+                  id: 'sale_invoices',
+                  label: 'Sale Invoices',
+                  onPlus: onNewTaxInvoice || onNewSaleOrder,
                 },
                 {
                   id: 'proforma_invoice',
@@ -1957,11 +2686,6 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                   id: 'payment_out',
                   label: 'Payment-Out',
                   onPlus: () => setShowSaleEntryModal('payment_out'),
-                },
-                {
-                  id: 'sale_order',
-                  label: 'Sale Order',
-                  onPlus: onNewSaleOrder,
                 },
                 {
                   id: 'sale_return',
@@ -2146,9 +2870,47 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                             e.stopPropagation();
                             setPurchaseSubTab('purchases');
                             setSection('purchase');
+                            setPurchaseForm((prev) => ({ ...prev, type: 'purchase' }));
                             setShowPurchaseModal(true);
                           }}
                           title="Add Purchase Bill"
+                          className="px-2.5 py-2 text-slate-300 hover:text-white hover:bg-white/10 rounded-r-md transition-colors"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <div
+                        className={`flex items-center justify-between rounded-md transition-colors ${
+                          isPurActive && purchaseSubTab === 'purchase_return'
+                            ? 'bg-[#232c49] text-white'
+                            : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPurchaseSubTab('purchase_return');
+                            setSection('purchase');
+                          }}
+                          className="flex-1 text-left pl-9 pr-2 py-2 text-[12px] font-medium"
+                        >
+                          Purchase Return
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPurchaseSubTab('purchase_return');
+                            setSection('purchase');
+                            setPurchaseForm((prev) => ({
+                              ...prev,
+                              type: 'purchase_return',
+                              category: 'Purchase Return / Debit Note',
+                            }));
+                            setShowPurchaseModal(true);
+                          }}
+                          title="Add Purchase Return"
                           className="px-2.5 py-2 text-slate-300 hover:text-white hover:bg-white/10 rounded-r-md transition-colors"
                         >
                           <Plus className="h-3.5 w-3.5" />
@@ -2264,25 +3026,36 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 onClick={() => {
                   if (item.id === 'settings_trigger') {
                     onOpenErpSettings('application');
+                  } else if (item.id === 'crm' && onOpenCrm) {
+                    onOpenCrm();
+                  } else if (item.id === 'lead_distribution' && isAdmin && onOpenLeadDistribution) {
+                    onOpenLeadDistribution();
+                  } else if (item.id === 'stationery_store' && onOpenStationeryStore) {
+                    onOpenStationeryStore();
                   } else {
                     setSection(item.id);
                   }
                 }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all ${
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
                   isActive
-                    ? 'bg-[#2563eb] text-white shadow-md shadow-blue-900/40'
-                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                    ? 'bg-white/15 text-white border border-white/20 shadow-sm'
+                    : 'text-slate-300/90 hover:bg-white/10 hover:text-white border border-transparent'
                 }`}
               >
                 <span className="flex items-center gap-2.5 truncate">
-                  <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-300'}`} />
+                  <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-300/85'}`} />
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.badge && (
                   <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
-                      isActive ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-300'
+                    className={`text-[10px] min-w-[20px] text-center px-1.5 py-0.5 rounded-full font-mono border ${
+                      item.id === 'freelancer_monitoring'
+                        ? 'bg-amber-400 border-amber-300 text-slate-950 font-black'
+                        : isActive
+                          ? 'bg-white/20 border-white/30 text-white'
+                          : 'bg-white/5 border-white/20 text-slate-300'
                     }`}
+                    title={item.id === 'freelancer_monitoring' ? `${item.badge} pending freelancer converted sale(s) to verify` : undefined}
                   >
                     {item.badge}
                   </span>
@@ -2293,7 +3066,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
         </nav>
 
         {/* Quick Jump to Calculator Engine */}
-        <div className="p-3 border-t border-slate-800 bg-[#101726] space-y-1.5">
+        <div className="p-3 border-t border-white/10 bg-[#1e2235] space-y-1.5">
           <button
             type="button"
             onClick={() => onNavigateAppMode('estimation')}
@@ -2477,18 +3250,37 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     <span className="text-xs font-bold text-slate-900">
                       Notifications &amp; Alerts {unreadNotifCount > 0 ? `(${unreadNotifCount})` : ''}
                     </span>
-                    {unreadNotifCount > 0 && (
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => {
-                          const next = markNotificationsReadForUser(erpState);
-                          onChangeErpState(next);
+                          const next = !notifSoundOn;
+                          setNotifSoundOn(next);
+                          setNotificationSoundEnabled(next);
+                          if (next) playNotificationChime();
                         }}
-                        className="text-[10px] font-bold text-blue-600 hover:underline"
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          notifSoundOn
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-slate-100 text-slate-500 border-slate-200'
+                        }`}
+                        title={notifSoundOn ? 'Notification Sound On' : 'Notification Sound Muted'}
                       >
-                        Mark all read
+                        {notifSoundOn ? '🔊 Sound On' : '🔇 Muted'}
                       </button>
-                    )}
+                      {unreadNotifCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = markNotificationsReadForUser(erpState);
+                            onChangeErpState(next);
+                          }}
+                          className="text-[10px] font-bold text-blue-600 hover:underline"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {userNotifications.length > 0 && (
@@ -2501,7 +3293,11 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                             const next = markNotificationsReadForUser(erpState);
                             onChangeErpState(next);
                             setShowNotifications(false);
-                            setSection(isAdmin ? 'reward_claims' : 'sales_performance');
+                            if (n.title.toLowerCase().includes('crm leads') && onOpenCrm) {
+                              onOpenCrm();
+                            } else {
+                              setSection(isAdmin ? 'reward_claims' : 'sales_performance');
+                            }
                           }}
                           className={`w-full text-left p-2 rounded-lg border text-[11px] transition-colors ${
                             n.kind === 'success'
@@ -2525,22 +3321,22 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     </div>
                   )}
 
-                  <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
-                    <strong>License:</strong> {license.daysRemaining} day(s) remaining (Expires{' '}
-                    {license.expiryDateStr})
-                  </div>
+                  {isAdmin && (
+                    <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                      <strong>License:</strong> {license.daysRemaining} day(s) remaining (Expires{' '}
+                      {license.expiryDateStr})
+                    </div>
+                  )}
                   {kpis.totalReceivable > 0 && (
                     <div className="p-2 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-900">
                       <strong>Pending Receivables:</strong> ₹{fmtINR(kpis.totalReceivable)} across sale orders.
                     </div>
                   )}
-                  <div className="space-y-1 max-h-32 overflow-y-auto">
-                    {erpState.auditTrail.slice(0, 4).map((a) => (
-                      <div key={a.id} className="text-[11px] text-slate-600 border-b border-slate-100 pb-1">
-                        <span className="font-semibold text-slate-800">{a.action}:</span> {a.details}
-                      </div>
-                    ))}
-                  </div>
+                  {userNotifications.length === 0 && !isAdmin && kpis.totalReceivable <= 0 && (
+                    <div className="text-[11px] text-slate-400 text-center py-2">
+                      No new notifications.
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2636,11 +3432,13 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
           {section === 'home' && (
             <div className="space-y-4">
               {/* Role & Ownership Scope Banner */}
-              {isAdmin ? (
+              {isOwnerOrAdmin ? (
                 <div className="bg-white rounded-xl border border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs text-xs">
                   <div className="flex items-center gap-2">
                     <ShieldCheck className="h-4 w-4 text-blue-600 shrink-0" />
-                    <span className="font-extrabold text-slate-800">Admin Oversight Mode</span>
+                    <span className="font-extrabold text-slate-800">
+                      {isAdmin ? 'Admin Oversight Mode' : 'Owner Oversight Mode'}
+                    </span>
                     <span className="text-slate-500 hidden sm:inline">
                       — Full access to all company estimations, orders, parties & staff performance
                     </span>
@@ -2682,7 +3480,14 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 {/* Top KPI Cards Row */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
                   {/* Total Receivable */}
-                  <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs hover:shadow-md transition-shadow">
+                  <div
+                    onClick={() => {
+                      setActiveReport('total_receivable');
+                      setSection('reports');
+                    }}
+                    title="View Total Receivable Report"
+                    className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs hover:shadow-md hover:border-emerald-300 transition-all cursor-pointer"
+                  >
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-xs font-bold text-slate-500">Total Receivable</span>
                       <span className="h-7 w-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
@@ -2814,6 +3619,101 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     <Landmark className="h-8 w-8 text-indigo-500/80" />
                   </div>
                 </div>
+
+                {/* Connected Modules Live Summary: CRM, Stationery Store & Lead Distribution */}
+                {(() => {
+                  const storeItems = (erpState.stationeryItems || []).filter(
+                    (i) => !i.firmId || i.firmId === erpState.activeFirmId
+                  );
+                  const storeUnits = storeItems.reduce((s, i) => s + (Number(i.stock) || 0), 0);
+                  const storeStockValue = storeItems.reduce(
+                    (s, i) => s + (Number(i.stock) || 0) * (Number(i.purchase_price) || 0),
+                    0
+                  );
+                  const storePendingReqs = (erpState.stationeryRequests || []).filter(
+                    (r) => r.status === 'pending' && (!r.firmId || r.firmId === erpState.activeFirmId)
+                  ).length;
+                  const storeLowStock = storeItems.filter(
+                    (i) => (Number(i.stock) || 0) <= (Number(i.minimum_stock) || 0)
+                  ).length;
+
+                  return (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                      {/* CRM Live Card */}
+                      <div
+                        onClick={() => (onOpenCrm ? onOpenCrm() : setSection('crm'))}
+                        title="Open CRM Leads"
+                        className="bg-white rounded-xl border border-slate-200 px-4 py-3 flex items-center justify-between hover:shadow-md hover:border-violet-300 transition-all cursor-pointer"
+                      >
+                        <div>
+                          <div className="text-[11px] font-bold text-slate-500">CRM Leads</div>
+                          <div className="text-lg font-black text-violet-700">
+                            {crmHomeStats.total} Leads
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {crmHomeStats.newOrUnread} New · {crmHomeStats.quoted} Quoted · {crmHomeStats.closed} Closed
+                          </div>
+                        </div>
+                        <UserCheck className="h-8 w-8 text-violet-500/80" />
+                      </div>
+
+                      {/* Stationery Store Live Card */}
+                      <div
+                        onClick={() => (onOpenStationeryStore ? onOpenStationeryStore() : setSection('stationery_store'))}
+                        title="Open Stationery Store"
+                        className="bg-white rounded-xl border border-slate-200 px-4 py-3 flex items-center justify-between hover:shadow-md hover:border-amber-300 transition-all cursor-pointer"
+                      >
+                        <div>
+                          <div className="text-[11px] font-bold text-slate-500">Stationery Store</div>
+                          <div className="text-lg font-black font-mono text-amber-700">
+                            ₹{fmtINR(storeStockValue)}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {storeItems.length} items ({storeUnits} units) · {storePendingReqs} Pending{storeLowStock > 0 ? ` · ${storeLowStock} Low` : ''}
+                          </div>
+                        </div>
+                        <ClipboardCheck className="h-8 w-8 text-amber-500/80" />
+                      </div>
+
+                      {/* Lead Distribution Live Card (Admin) / Staff Performance (Non-Admin) */}
+                      {isAdmin ? (
+                        <div
+                          onClick={() => (onOpenLeadDistribution ? onOpenLeadDistribution() : setSection('lead_distribution'))}
+                          title="Open Lead Distribution"
+                          className="bg-white rounded-xl border border-slate-200 px-4 py-3 flex items-center justify-between hover:shadow-md hover:border-cyan-300 transition-all cursor-pointer"
+                        >
+                          <div>
+                            <div className="text-[11px] font-bold text-slate-500">Lead Distribution</div>
+                            <div className="text-lg font-black text-cyan-700">
+                              {leadDistHomeStats.total} Distributed
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {leadDistHomeStats.assigned} Assigned · {leadDistHomeStats.pending} Pending · Spend ₹{fmtINR(leadDistHomeStats.adSpend)}
+                            </div>
+                          </div>
+                          <Share2 className="h-8 w-8 text-cyan-500/80" />
+                        </div>
+                      ) : (
+                        <div
+                          onClick={() => setSection('sales_performance')}
+                          title="Open My Performance"
+                          className="bg-white rounded-xl border border-slate-200 px-4 py-3 flex items-center justify-between hover:shadow-md hover:border-cyan-300 transition-all cursor-pointer"
+                        >
+                          <div>
+                            <div className="text-[11px] font-bold text-slate-500">My Performance</div>
+                            <div className="text-lg font-black text-cyan-700">
+                              {firmSaleOrders.length} Orders
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {firmEstimations.length} Estimations
+                            </div>
+                          </div>
+                          <Award className="h-8 w-8 text-cyan-500/80" />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* INTERACTIVE SALES CHART */}
                 <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
@@ -3007,7 +3907,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     </button>
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left">
+                <table className="w-full text-xs text-left">
                       <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
                         <tr>
                           <th className="px-4 py-2.5">Date</th>
@@ -3112,20 +4012,22 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     <span className="text-xs font-extrabold text-slate-900">Notifications</span>
                     <Bell className="h-3.5 w-3.5 text-slate-400" />
                   </div>
-                  <div
-                    className={`p-2.5 rounded-lg border text-[11px] ${
-                      license.isExpired || license.isExpiringSoon
-                        ? 'bg-amber-50 border-amber-200 text-amber-900'
-                        : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                    }`}
-                  >
-                    <div className="font-bold flex items-center gap-1">
-                      <AlertTriangle className="h-3.5 w-3.5" /> Software License
+                  {isAdmin && (
+                    <div
+                      className={`p-2.5 rounded-lg border text-[11px] ${
+                        license.isExpired || license.isExpiringSoon
+                          ? 'bg-amber-50 border-amber-200 text-amber-900'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      }`}
+                    >
+                      <div className="font-bold flex items-center gap-1">
+                        <AlertTriangle className="h-3.5 w-3.5" /> Software License
+                      </div>
+                      <div className="mt-0.5">
+                        {license.daysRemaining} day(s) remaining • Valid till {license.expiryDateStr}
+                      </div>
                     </div>
-                    <div className="mt-0.5">
-                      {license.daysRemaining} day(s) remaining • Valid till {license.expiryDateStr}
-                    </div>
-                  </div>
+                  )}
                   <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-700">
                     <div className="font-bold text-slate-900">Last Backup</div>
                     <div>
@@ -3172,8 +4074,8 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
               </div>
             </div>
 
-            {/* Admin-Only Staff Performance Overview */}
-            {isAdmin && staffPerformance.length > 0 && (
+            {/* Admin & Owner Staff Performance Overview */}
+            {isOwnerOrAdmin && staffPerformance.length > 0 && (
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -3202,7 +4104,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                   </div>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-left">
+                <table className="w-full text-xs text-left">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
                       <tr>
                         <th className="px-4 py-2.5">Staff Member</th>
@@ -3285,14 +4187,65 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
             </div>
           )}
 
+          {/* ---------------- CRM (LEAD PRO) ---------------- */}
+          {section === 'crm' && (
+            <CrmModule
+              activeUser={activeUser}
+              allUsers={erpState.users}
+              savedEstimations={firmEstimations}
+              onOpenEstimationByPhone={(phone, clientName) => {
+                const cleanDigits = (s: string) => (s || '').replace(/\D/g, '').slice(-10);
+                const target = cleanDigits(phone);
+                const matched =
+                  target.length >= 10
+                    ? firmEstimations.find((e) => cleanDigits(e.phone || '') === target)
+                    : undefined;
+                if (matched) {
+                  onOpenEstimationRecord(matched);
+                } else {
+                  onNewEstimation();
+                }
+              }}
+            />
+          )}
+          {section === 'lead_distribution' && isAdmin && (
+            <LeadDistributionModule users={erpState.users} />
+          )}
+          {section === 'lead_distribution' && !isAdmin && (
+            <div className="bg-white rounded-2xl border border-rose-200 p-8 text-center space-y-2">
+              <div className="text-base font-extrabold text-rose-700">Admin Access Only</div>
+              <p className="text-xs text-slate-500 m-0">
+                Lead Distribution is restricted to Admin accounts only.
+              </p>
+            </div>
+          )}
+
           {/* ---------------- SALES PERFORMANCE & REWARD CLAIM REQUESTS ---------------- */}
-          {(section === 'sales_performance' || section === 'reward_claims') && (
+          {section === 'freelancer_monitoring' && canAccessFreelancerMonitoring && (
+            <FreelancerMonitoringModule
+              mode="admin"
+              activeAdminName={activeUser.name}
+              isAdmin={isAdmin}
+              activeUserId={activeUser.id}
+              erpUsers={erpState.users}
+              erpState={erpState}
+              onChangeErpState={onChangeErpState}
+            />
+          )}
+
+          {(section === 'sales_performance' || section === 'reward_claims' || section === 'advance_verification') && (
             <SalesPerformanceModule
               erpState={erpState}
               onChangeErpState={onChangeErpState}
               firmEstimations={allFirmEstimations}
               firmSaleOrders={allFirmSaleOrders}
-              initialSubView={section === 'reward_claims' ? 'claim_requests' : 'overview'}
+              initialSubView={
+                section === 'advance_verification'
+                  ? 'advance_verification'
+                  : section === 'reward_claims'
+                    ? 'claim_requests'
+                    : 'overview'
+              }
               onToast={showToast}
             />
           )}
@@ -3307,13 +4260,44 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     Auto-synced with Estimations, Sale Orders & Purchases for {activeFirm.name}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowPartyModal(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
-                >
-                  <Plus className="h-4 w-4" /> Add Party
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center bg-white border border-slate-300 rounded-lg overflow-hidden shadow-xs">
+                    <div className="relative flex items-center">
+                      <Search className="h-3.5 w-3.5 text-slate-400 ml-2.5 shrink-0" />
+                      <input
+                        type="text"
+                        value={partiesSearch}
+                        onChange={(e) => setPartiesSearch(e.target.value)}
+                        placeholder="Search party name, phone, type..."
+                        className="w-48 sm:w-56 px-2 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none"
+                      />
+                      {partiesSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setPartiesSearch('')}
+                          className="px-1.5 text-slate-400 hover:text-slate-700"
+                          title="Clear search"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPartiesSearch((s) => s.trim())}
+                      className="px-3 py-1.5 bg-[#1e2235] hover:bg-[#363c57] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Search className="h-3.5 w-3.5" /> Search
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPartyModal(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+                  >
+                    <Plus className="h-4 w-4" /> Add Party
+                  </button>
+                </div>
               </div>
 
               <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
@@ -3330,7 +4314,17 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {mergedParties.map((p) => (
+                    {mergedParties
+                      .filter((p) => {
+                        const q = partiesSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          p.name.toLowerCase().includes(q) ||
+                          (p.phone || '').toLowerCase().includes(q) ||
+                          p.type.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((p) => (
                       <tr key={`${p.type}-${p.name}`} className="hover:bg-blue-50/40">
                         <td className="px-4 py-3 font-bold text-slate-900">{p.name}</td>
                         <td className="px-4 py-3">
@@ -3494,12 +4488,12 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
                     [
-                      { id: 'sale_invoices', label: 'Sale Invoices' },
                       { id: 'estimate_quotation', label: 'Estimate/ Quotation' },
+                      { id: 'sale_order', label: 'Sale Order' },
+                      { id: 'sale_invoices', label: 'Sale Invoices' },
                       { id: 'proforma_invoice', label: 'Proforma Invoice' },
                       { id: 'payment_in', label: 'Payment-In' },
                       { id: 'payment_out', label: 'Payment-Out' },
-                      { id: 'sale_order', label: 'Sale Order' },
                       { id: 'sale_return', label: 'Sale Return/ Credit Note' },
                     ] as const
                   ).map((tab) => (
@@ -3575,8 +4569,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
 
                 const filteredEsts = firmEstimations.filter((e) => {
                   const dt = (e.date || e.createdAt || '').slice(0, 10);
-                  if (estPeriodFilter === 'this_year' && dt && !dt.startsWith(thisYear)) return false;
-                  if (estPeriodFilter === 'this_month' && dt && !dt.startsWith(thisMonth)) return false;
+                  if (!matchesSalePeriodDate(dt)) return false;
                   const q = estSearch.trim().toLowerCase();
                   if (q) {
                     const match =
@@ -3624,14 +4617,35 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                         <select
                           value={estPeriodFilter}
                           onChange={(e) =>
-                            setEstPeriodFilter(e.target.value as 'all' | 'this_year' | 'this_month')
+                            setEstPeriodFilter(e.target.value as typeof estPeriodFilter)
                           }
                           className="px-3 py-1.5 rounded-full bg-[#dbeafe]/70 text-slate-800 font-bold border border-blue-200 focus:outline-none"
                         >
-                          <option value="this_year">This Year ({thisYear})</option>
+                          <option value="today">Today</option>
+                          <option value="yesterday">Yesterday</option>
+                          <option value="this_week">This Week</option>
                           <option value="this_month">This Month</option>
+                          <option value="this_year">This Year ({thisYear})</option>
                           <option value="all">All Time</option>
+                          <option value="custom">Custom Date</option>
                         </select>
+                        {estPeriodFilter === 'custom' && (
+                          <div className="inline-flex items-center gap-1.5 bg-white border border-blue-200 rounded-full px-3 py-1">
+                            <input
+                              type="date"
+                              value={saleDateFrom}
+                              onChange={(e) => setSaleDateFrom(e.target.value)}
+                              className="bg-transparent text-xs font-mono font-semibold text-slate-800 focus:outline-none"
+                            />
+                            <span className="text-slate-400">to</span>
+                            <input
+                              type="date"
+                              value={saleDateTo}
+                              onChange={(e) => setSaleDateTo(e.target.value)}
+                              className="bg-transparent text-xs font-mono font-semibold text-slate-800 focus:outline-none"
+                            />
+                          </div>
+                        )}
                         <span className="px-3 py-1.5 rounded-full bg-[#dbeafe]/70 text-slate-700 font-semibold border border-blue-200">
                           {activeFirm.name}
                         </span>
@@ -3673,12 +4687,13 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                       </div>
 
                       <div className="overflow-x-auto">
-                        <table className="w-full text-xs text-left">
+                <table className="w-full text-xs text-left">
                           <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
                             <tr>
                               <th className="px-4 py-2.5">Date</th>
                               <th className="px-4 py-2.5">Reference no</th>
                               <th className="px-4 py-2.5">Party Name</th>
+                              <th className="px-4 py-2.5">Sales Person</th>
                               <th className="px-4 py-2.5 text-right">Amount</th>
                               <th className="px-4 py-2.5 text-right">Balance</th>
                               <th className="px-4 py-2.5">Status</th>
@@ -3688,7 +4703,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                           <tbody className="divide-y divide-slate-100">
                             {filteredEsts.length === 0 ? (
                               <tr>
-                                <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                                <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
                                   No estimations found. Click <strong>+ Add Estimate</strong> to create one.
                                 </td>
                               </tr>
@@ -3720,6 +4735,11 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                                     </td>
                                     <td className="px-4 py-3 font-bold text-slate-900">
                                       {e.client || 'Walk-in Client'}
+                                    </td>
+                                    <td className="px-4 py-3">
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold">
+                                        {e.sales || e.owner_name || 'Admin'}
+                                      </span>
                                     </td>
                                     <td className="px-4 py-3 text-right font-mono font-bold text-slate-900">
                                       ₹ {fmtINR(e.grandTotal)}
@@ -3772,209 +4792,645 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
               })()}
 
               {saleSubTab === 'sale_invoices' && (() => {
-                const firmTaxInvoices = (erpState.taxInvoices || []).filter(
-                  (inv) =>
-                    inv.firmId === erpState.activeFirmId &&
-                    canUserAccessRecord(activeUser, inv.owner_id) &&
-                    (!effectiveOwnerFilter || inv.owner_id === effectiveOwnerFilter)
-                );
+                const thisYear = String(new Date().getFullYear());
+                const q = estSearch.trim().toLowerCase();
+                const firmTaxInvoices = (erpState.taxInvoices || []).filter((inv) => {
+                  if (inv.firmId !== erpState.activeFirmId) return false;
+                  if (!canUserAccessRecord(activeUser, inv.owner_id)) return false;
+                  if (effectiveOwnerFilter && inv.owner_id !== effectiveOwnerFilter) return false;
+                  if (!matchesSalePeriodDate(inv.invoiceDate)) return false;
+                  if (q) {
+                    const match =
+                      (inv.invoiceNo || '').toLowerCase().includes(q) ||
+                      (inv.client || '').toLowerCase().includes(q) ||
+                      (inv.phone || '').toLowerCase().includes(q);
+                    if (!match) return false;
+                  }
+                  return true;
+                });
+                const totalInvAmt = firmTaxInvoices.reduce((s, i) => s + (Number(i.grandTotal) || 0), 0);
+                const receivedInvAmt = firmTaxInvoices.reduce((s, i) => s + (Number(i.receivedAmount) || 0), 0);
+                const dueInvAmt = firmTaxInvoices.reduce((s, i) => s + (Number(i.balanceDue) || 0), 0);
                 return (
-                  <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-                    <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-slate-900">
-                        Tax Invoices ({firmTaxInvoices.length})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => (onNewTaxInvoice ? onNewTaxInvoice() : onNewSaleOrder())}
-                        className="text-xs font-bold text-blue-600 hover:underline"
-                      >
-                        + Create Tax Invoice
-                      </button>
-                    </div>
-                    <div className="divide-y divide-slate-100">
-                      {firmTaxInvoices.length === 0 ? (
-                        <div className="px-4 py-8 text-center text-xs text-slate-400">
-                          No Tax Invoices yet. Convert any Sale Order to Tax Invoice or click "+ Add Tax Invoice".
-                        </div>
-                      ) : (
-                        firmTaxInvoices.map((inv) => (
-                          <div
-                            key={inv.id}
-                            className="px-4 py-3 hover:bg-blue-50/40 flex flex-wrap items-center justify-between gap-2"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => onOpenTaxInvoiceRecord?.(inv)}
-                              className="text-left flex-1 min-w-[200px]"
-                            >
-                              <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                                <span>{inv.invoiceNo} — {inv.client}</span>
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                    inv.balanceDue <= 0
-                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                      : 'bg-amber-50 text-amber-800 border border-amber-200'
-                                  }`}
-                                >
-                                  {inv.balanceDue <= 0 ? 'Paid' : `Due ₹${fmtINR(inv.balanceDue)}`}
-                                </span>
-                                {inv.sourceOrderNo && (
-                                  <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-semibold">
-                                    From {inv.sourceOrderNo}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {inv.invoiceDate} • {inv.saleMode} • Received: ₹{fmtINR(inv.receivedAmount)}
-                              </div>
-                            </button>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-bold text-xs text-blue-700">
-                                ₹{fmtINR(inv.grandTotal)}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => onOpenTaxInvoiceRecord?.(inv)}
-                                className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold"
-                              >
-                                Open / Print
-                              </button>
-                              {activeUser.permissions.canDeleteRecords && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (!window.confirm(`Delete Tax Invoice ${inv.invoiceNo}?`)) return;
-                                    let next: ErpState = {
-                                      ...erpState,
-                                      taxInvoices: (erpState.taxInvoices || []).filter((x) => x.id !== inv.id),
-                                    };
-                                    next = appendAuditLog(next, 'Tax Invoice', 'Deleted', inv.invoiceNo);
-                                    saveErpState(next);
-                                    onChangeErpState(next);
-                                    showToast(`Deleted Tax Invoice ${inv.invoiceNo}`);
-                                  }}
-                                  className="p-1 text-rose-500 hover:bg-rose-50 rounded"
-                                  title="Delete Tax Invoice"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                            </div>
+                  <div className="space-y-4">
+                    <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                      <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                        <h3 className="text-base font-extrabold text-slate-900 m-0 flex items-center gap-1.5">
+                          <span>Sale Invoices</span>
+                          <ChevronDown className="h-4 w-4 text-slate-400" />
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => (onNewTaxInvoice ? onNewTaxInvoice() : onNewSaleOrder())}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#e11d48] hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Add Tax Invoice
+                        </button>
+                      </div>
+                      <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center gap-2.5 text-xs">
+                        <span className="font-bold text-slate-500">Filter by :</span>
+                        <select
+                          value={estPeriodFilter}
+                          onChange={(e) => setEstPeriodFilter(e.target.value as typeof estPeriodFilter)}
+                          className="px-3 py-1.5 rounded-full bg-[#dbeafe]/70 text-slate-800 font-bold border border-blue-200 focus:outline-none"
+                        >
+                          <option value="today">Today</option>
+                          <option value="yesterday">Yesterday</option>
+                          <option value="this_week">This Week</option>
+                          <option value="this_month">This Month</option>
+                          <option value="this_year">This Year ({thisYear})</option>
+                          <option value="all">All Time</option>
+                          <option value="custom">Custom Date</option>
+                        </select>
+                        {estPeriodFilter === 'custom' && (
+                          <div className="inline-flex items-center gap-1.5 bg-white border border-blue-200 rounded-full px-3 py-1">
+                            <input
+                              type="date"
+                              value={saleDateFrom}
+                              onChange={(e) => setSaleDateFrom(e.target.value)}
+                              className="bg-transparent text-xs font-mono font-semibold text-slate-800 focus:outline-none"
+                            />
+                            <span className="text-slate-400">to</span>
+                            <input
+                              type="date"
+                              value={saleDateTo}
+                              onChange={(e) => setSaleDateTo(e.target.value)}
+                              className="bg-transparent text-xs font-mono font-semibold text-slate-800 focus:outline-none"
+                            />
                           </div>
-                        ))
-                      )}
+                        )}
+                        <span className="px-3 py-1.5 rounded-full bg-[#dbeafe]/70 text-slate-700 font-semibold border border-blue-200">
+                          {activeFirm.name}
+                        </span>
+                      </div>
+                      <div className="p-5">
+                        <div className="inline-block min-w-[280px] rounded-xl border border-slate-200 bg-[#f8fafc] px-4 py-3.5 shadow-2xs">
+                          <div className="text-xs font-semibold text-slate-500">Total Sale Invoices</div>
+                          <div className="text-xl font-black font-mono text-slate-900 mt-1">
+                            ₹ {fmtINR(totalInvAmt)}
+                          </div>
+                          <div className="mt-2 pt-2 border-t border-slate-200 flex items-center gap-3 text-[11px] font-semibold">
+                            <span className="text-slate-600">
+                              Received: <strong className="font-mono text-emerald-700">₹ {fmtINR(receivedInvAmt)}</strong>
+                            </span>
+                            <span className="text-slate-300">|</span>
+                            <span className="text-slate-600">
+                              Due: <strong className="font-mono text-amber-700">₹ {fmtINR(dueInvAmt)}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                      <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-sm font-extrabold text-slate-900">Transactions</span>
+                        <div className="relative w-64">
+                          <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={estSearch}
+                            onChange={(e) => setEstSearch(e.target.value)}
+                            placeholder="Search party, ref no, phone..."
+                            className="w-full pl-8 pr-3 py-1.5 rounded-full border border-slate-200 text-xs focus:outline-none focus:border-blue-500"
+                          />
+                        </div>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
+                            <tr>
+                              <th className="px-4 py-2.5">Date</th>
+                              <th className="px-4 py-2.5">Reference no</th>
+                              <th className="px-4 py-2.5">Party Name</th>
+                              <th className="px-4 py-2.5">Sales Person</th>
+                              <th className="px-4 py-2.5 text-right">Amount</th>
+                              <th className="px-4 py-2.5 text-right">Balance</th>
+                              <th className="px-4 py-2.5">Status</th>
+                              <th className="px-4 py-2.5 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {firmTaxInvoices.length === 0 ? (
+                              <tr>
+                                <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
+                                  No Tax Invoices found. Convert any Sale Order or click <strong>+ Add Tax Invoice</strong>.
+                                </td>
+                              </tr>
+                            ) : (
+                              firmTaxInvoices.map((inv, idx) => {
+                                const dispDate = (inv.invoiceDate || '').includes('-')
+                                  ? inv.invoiceDate.split('-').reverse().join('/')
+                                  : inv.invoiceDate || '—';
+                                return (
+                                  <tr
+                                    key={inv.id}
+                                    onClick={() => onOpenTaxInvoiceRecord?.(inv)}
+                                    className={`cursor-pointer transition-colors ${
+                                      idx === 0 ? 'bg-[#dbeafe]/50 hover:bg-[#dbeafe]/80' : 'hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    <td className="px-4 py-3 font-mono text-slate-700 font-semibold">{dispDate}</td>
+                                    <td className="px-4 py-3 font-mono text-slate-600">{inv.invoiceNo}</td>
+                                    <td className="px-4 py-3 font-bold text-slate-900">{inv.client}</td>
+                                    <td className="px-4 py-3">
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold">
+                                        {inv.owner_name || 'Admin'}
+                                      </span>
+                                    </td>
+                                    <td className="px-4 py-3 text-right font-mono font-bold text-slate-900">
+                                      ₹ {fmtINR(inv.grandTotal)}
+                                    </td>
+                                    <td className="px-4 py-3 text-right font-mono text-slate-700">
+                                      ₹ {fmtINR(inv.balanceDue)}
+                                    </td>
+                                    <td className="px-4 py-3 font-bold">
+                                      {inv.balanceDue <= 0 ? (
+                                        <span className="text-emerald-600">Paid</span>
+                                      ) : (
+                                        <span className="text-amber-600">Due</span>
+                                      )}
+                                    </td>
+                                    <td className="px-4 py-3 text-right" onClick={(ev) => ev.stopPropagation()}>
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => onOpenTaxInvoiceRecord?.(inv)}
+                                          className="text-blue-600 hover:text-blue-800 font-bold text-xs"
+                                        >
+                                          Open
+                                        </button>
+                                        {activeUser.permissions.canDeleteRecords && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              if (!window.confirm(`Delete Tax Invoice ${inv.invoiceNo}?`)) return;
+                                              let next: ErpState = {
+                                                ...erpState,
+                                                taxInvoices: (erpState.taxInvoices || []).filter((x) => x.id !== inv.id),
+                                              };
+                                              next = appendAuditLog(next, 'Tax Invoice', 'Deleted', inv.invoiceNo);
+                                              saveErpState(next);
+                                              onChangeErpState(next);
+                                              showToast(`Deleted Tax Invoice ${inv.invoiceNo}`);
+                                            }}
+                                            className="p-1 text-rose-500 hover:bg-rose-50 rounded"
+                                            title="Delete Tax Invoice"
+                                          >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   </div>
                 );
               })()}
 
-              {saleSubTab === 'sale_order' && (
-                <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-                    <span className="text-xs font-extrabold text-slate-900">
-                      Sale Orders ({firmSaleOrders.length})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onNavigateAppMode('saved_sale_orders')}
-                      className="text-xs font-bold text-blue-600 hover:underline"
-                    >
-                      Open Saved Orders →
-                    </button>
-                  </div>
-                  <div className="divide-y divide-slate-100">
-                    {firmSaleOrders.length === 0 ? (
-                      <div className="px-4 py-8 text-center text-xs text-slate-400">
-                        No records yet. Confirm an Estimation or click the + button to create one.
-                      </div>
-                    ) : (
-                      firmSaleOrders.map((o) => (
-                        <div
-                          key={o.id}
-                          className="px-4 py-3 hover:bg-emerald-50/50 flex flex-wrap items-center justify-between gap-2"
-                        >
+              {saleSubTab === 'sale_order' && (() => {
+                const thisYear = String(new Date().getFullYear());
+                const q = estSearch.trim().toLowerCase();
+                const invoiceByOrderKey = new Map<string, ErpTaxInvoice>();
+                for (const inv of erpState.taxInvoices || []) {
+                  if (inv.firmId !== erpState.activeFirmId) continue;
+                  if (inv.sourceOrderId) invoiceByOrderKey.set(inv.sourceOrderId, inv);
+                  if (inv.sourceOrderNo) {
+                    invoiceByOrderKey.set(inv.sourceOrderNo.trim().toLowerCase(), inv);
+                  }
+                }
+                const filteredSaleOrders = firmSaleOrders.filter((o) => {
+                  const dt = (o.orderDate || o.createdAt || '').slice(0, 10);
+                  if (!matchesSalePeriodDate(dt)) return false;
+                  if (q) {
+                    const match =
+                      (o.orderNo || '').toLowerCase().includes(q) ||
+                      (o.client || '').toLowerCase().includes(q) ||
+                      (o.phone || '').toLowerCase().includes(q);
+                    if (!match) return false;
+                  }
+                  return true;
+                });
+                const totalSoAmt = filteredSaleOrders.reduce((s, o) => s + (Number(o.grandTotal) || 0), 0);
+                const receivedSoAmt = filteredSaleOrders.reduce((s, o) => s + (Number(o.advancePaid) || 0), 0);
+                const dueSoAmt = filteredSaleOrders.reduce((s, o) => s + (Number(o.balanceDue) || 0), 0);
+                return (
+                  <div className="space-y-4">
+                    <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                      <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                        <h3 className="text-base font-extrabold text-slate-900 m-0 flex items-center gap-1.5">
+                          <span>Sale Order</span>
+                          <ChevronDown className="h-4 w-4 text-slate-400" />
+                        </h3>
+                        <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => onOpenSaleOrderRecord(o)}
-                            className="text-left flex-1 min-w-[200px]"
+                            onClick={() => onNavigateAppMode('saved_sale_orders')}
+                            className="px-3 py-2 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-blue-600"
                           >
-                            <div className="text-xs font-bold text-slate-900">
-                              {o.orderNo} — {o.client}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              {o.orderDate} • Paid: ₹{fmtINR(o.advancePaid)} • Due: ₹{fmtINR(o.balanceDue)}
-                            </div>
+                            Open Saved Orders →
                           </button>
-                          <div className="flex items-center gap-2.5">
-                            <div className="text-right font-mono font-bold text-xs text-emerald-700">
-                              ₹{fmtINR(o.grandTotal)}
-                            </div>
-                            {onConvertOrderToTaxInvoice && (
-                              <button
-                                type="button"
-                                onClick={() => onConvertOrderToTaxInvoice(o)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold shadow-xs"
-                              >
-                                <FileText className="h-3 w-3" /> Convert to Tax Invoice
-                              </button>
-                            )}
+                          <button
+                            type="button"
+                            onClick={onNewSaleOrder}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#e11d48] hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm"
+                          >
+                            <Plus className="h-3.5 w-3.5" /> Add Sale Order
+                          </button>
+                        </div>
+                      </div>
+                      <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center gap-2.5 text-xs">
+                        <span className="font-bold text-slate-500">Filter by :</span>
+                        <select
+                          value={estPeriodFilter}
+                          onChange={(e) => setEstPeriodFilter(e.target.value as typeof estPeriodFilter)}
+                          className="px-3 py-1.5 rounded-full bg-[#dbeafe]/70 text-slate-800 font-bold border border-blue-200 focus:outline-none"
+                        >
+                          <option value="today">Today</option>
+                          <option value="yesterday">Yesterday</option>
+                          <option value="this_week">This Week</option>
+                          <option value="this_month">This Month</option>
+                          <option value="this_year">This Year ({thisYear})</option>
+                          <option value="all">All Time</option>
+                          <option value="custom">Custom Date</option>
+                        </select>
+                        {estPeriodFilter === 'custom' && (
+                          <div className="inline-flex items-center gap-1.5 bg-white border border-blue-200 rounded-full px-3 py-1">
+                            <input
+                              type="date"
+                              value={saleDateFrom}
+                              onChange={(e) => setSaleDateFrom(e.target.value)}
+                              className="bg-transparent text-xs font-mono font-semibold text-slate-800 focus:outline-none"
+                            />
+                            <span className="text-slate-400">to</span>
+                            <input
+                              type="date"
+                              value={saleDateTo}
+                              onChange={(e) => setSaleDateTo(e.target.value)}
+                              className="bg-transparent text-xs font-mono font-semibold text-slate-800 focus:outline-none"
+                            />
+                          </div>
+                        )}
+                        <span className="px-3 py-1.5 rounded-full bg-[#dbeafe]/70 text-slate-700 font-semibold border border-blue-200">
+                          {activeFirm.name}
+                        </span>
+                      </div>
+                      <div className="p-5">
+                        <div className="inline-block min-w-[280px] rounded-xl border border-slate-200 bg-[#f8fafc] px-4 py-3.5 shadow-2xs">
+                          <div className="text-xs font-semibold text-slate-500">Total Sale Orders</div>
+                          <div className="text-xl font-black font-mono text-slate-900 mt-1">
+                            ₹ {fmtINR(totalSoAmt)}
+                          </div>
+                          <div className="mt-2 pt-2 border-t border-slate-200 flex items-center gap-3 text-[11px] font-semibold">
+                            <span className="text-slate-600">
+                              Received: <strong className="font-mono text-emerald-700">₹ {fmtINR(receivedSoAmt)}</strong>
+                            </span>
+                            <span className="text-slate-300">|</span>
+                            <span className="text-slate-600">
+                              Balance: <strong className="font-mono text-amber-700">₹ {fmtINR(dueSoAmt)}</strong>
+                            </span>
                           </div>
                         </div>
-                      ))
-                    )}
+                      </div>
+                    </div>
+
+                    <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                      <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-sm font-extrabold text-slate-900">Transactions</span>
+                        <div className="relative w-64">
+                          <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={estSearch}
+                            onChange={(e) => setEstSearch(e.target.value)}
+                            placeholder="Search party, ref no, phone..."
+                            className="w-full pl-8 pr-3 py-1.5 rounded-full border border-slate-200 text-xs focus:outline-none focus:border-blue-500"
+                          />
+                        </div>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
+                            <tr>
+                              <th className="px-4 py-2.5">Date</th>
+                              <th className="px-4 py-2.5">Reference no</th>
+                              <th className="px-4 py-2.5">Party Name</th>
+                              <th className="px-4 py-2.5">Sales Person</th>
+                              <th className="px-4 py-2.5 text-right">Amount</th>
+                              <th className="px-4 py-2.5 text-right">Balance</th>
+                              <th className="px-4 py-2.5">Status</th>
+                              <th className="px-4 py-2.5 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {filteredSaleOrders.length === 0 ? (
+                              <tr>
+                                <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
+                                  No Sale Orders found. Confirm an Estimation or click <strong>+ Add Sale Order</strong>.
+                                </td>
+                              </tr>
+                            ) : (
+                              filteredSaleOrders.map((o, idx) => {
+                                const linkedInvoice =
+                                  invoiceByOrderKey.get(o.id) ||
+                                  invoiceByOrderKey.get((o.orderNo || '').trim().toLowerCase());
+                                const isConverted = Boolean(linkedInvoice);
+                                const dispDate = (o.orderDate || '').includes('-')
+                                  ? o.orderDate.split('-').reverse().join('/')
+                                  : o.orderDate || '—';
+                                return (
+                                  <tr
+                                    key={o.id}
+                                    onClick={() => onOpenSaleOrderRecord(o)}
+                                    className={`cursor-pointer transition-colors ${
+                                      idx === 0 ? 'bg-[#dbeafe]/50 hover:bg-[#dbeafe]/80' : 'hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    <td className="px-4 py-3 font-mono text-slate-700 font-semibold">{dispDate}</td>
+                                    <td className="px-4 py-3 font-mono text-slate-600">{o.orderNo}</td>
+                                    <td className="px-4 py-3 font-bold text-slate-900">{o.client}</td>
+                                    <td className="px-4 py-3">
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold">
+                                        {o.owner_name || 'Admin'}
+                                      </span>
+                                    </td>
+                                    <td className="px-4 py-3 text-right font-mono font-bold text-slate-900">
+                                      ₹ {fmtINR(o.grandTotal)}
+                                    </td>
+                                    <td className="px-4 py-3 text-right font-mono text-slate-700">
+                                      ₹ {fmtINR(o.balanceDue)}
+                                    </td>
+                                    <td className="px-4 py-3 font-bold">
+                                      {isConverted ? (
+                                        <span className="text-blue-600">Tax Invoice ({linkedInvoice?.invoiceNo})</span>
+                                      ) : (
+                                        <span className="text-amber-600">Open</span>
+                                      )}
+                                    </td>
+                                    <td className="px-4 py-3 text-right" onClick={(ev) => ev.stopPropagation()}>
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => openComplaintModalForOrder(o)}
+                                          className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold"
+                                          title={`Register Complaint for ${o.orderNo}`}
+                                        >
+                                          Complaint
+                                        </button>
+                                        {getOrderReturnSummary(o).isFullyReturned ? (
+                                          <span className="px-2 py-1 rounded-lg bg-slate-100 text-slate-500 border border-slate-200 text-[11px] font-bold">
+                                            Returned
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => openReturnModalForOrder(o)}
+                                            className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold"
+                                            title={`Record Sale Return for ${o.orderNo}`}
+                                          >
+                                            Return
+                                          </button>
+                                        )}
+                                        {isConverted ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => linkedInvoice && onOpenTaxInvoiceRecord?.(linkedInvoice)}
+                                            className="text-slate-400 hover:text-blue-600 font-semibold text-xs"
+                                          >
+                                            Converted
+                                          </button>
+                                        ) : onConvertOrderToTaxInvoice ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => onConvertOrderToTaxInvoice(o)}
+                                            className="text-blue-600 hover:text-blue-800 font-bold text-xs"
+                                          >
+                                            Convert
+                                          </button>
+                                        ) : null}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {(saleSubTab === 'proforma_invoice' ||
                 saleSubTab === 'payment_in' ||
                 saleSubTab === 'payment_out' ||
-                saleSubTab === 'sale_return') && (
-                <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-                  <table className="w-full text-xs text-left">
-                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
-                      <tr>
-                        <th className="px-4 py-3">Date</th>
-                        <th className="px-4 py-3">Ref No.</th>
-                        <th className="px-4 py-3">Party / Client</th>
-                        <th className="px-4 py-3">Payment Mode</th>
-                        <th className="px-4 py-3 text-right">Amount (₹)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {firmSaleEntries.filter((x) => x.kind === saleSubTab).length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                            No entries yet. Click the + button to create one.
-                          </td>
-                        </tr>
-                      ) : (
-                        firmSaleEntries
-                          .filter((x) => x.kind === saleSubTab)
-                          .map((entry) => (
-                            <tr key={entry.id} className="hover:bg-slate-50">
-                              <td className="px-4 py-2.5 font-mono text-slate-600">{entry.date}</td>
-                              <td className="px-4 py-2.5 font-mono font-bold text-slate-900">
-                                {entry.refNo}
-                              </td>
-                              <td className="px-4 py-2.5">
-                                <div className="font-bold text-slate-900">{entry.partyName}</div>
-                                {entry.notes && (
-                                  <div className="text-[10px] text-slate-500">{entry.notes}</div>
-                                )}
-                              </td>
-                              <td className="px-4 py-2.5 text-slate-600">{entry.paymentMode}</td>
-                              <td className="px-4 py-2.5 text-right font-mono font-bold text-slate-900">
-                                ₹{fmtINR(entry.amount)}
-                              </td>
+                saleSubTab === 'sale_return') && (() => {
+                const thisYear = String(new Date().getFullYear());
+                const q = estSearch.trim().toLowerCase();
+                const tabTitleMap = {
+                  proforma_invoice: { title: 'Proforma Invoice', addLabel: 'Add Proforma', totalLabel: 'Total Proforma' },
+                  payment_in: { title: 'Payment-In', addLabel: 'Add Payment-In', totalLabel: 'Total Payment-In' },
+                  payment_out: { title: 'Payment-Out', addLabel: 'Add Payment-Out', totalLabel: 'Total Payment-Out' },
+                  sale_return: { title: 'Sale Return / Credit Note', addLabel: 'Add Sale Return', totalLabel: 'Total Sale Returns' },
+                }[saleSubTab];
+                const filteredEntries = firmSaleEntries.filter((x) => {
+                  if (x.kind !== saleSubTab) return false;
+                  if (!matchesSalePeriodDate(x.date)) return false;
+                  if (q) {
+                    const match =
+                      (x.refNo || '').toLowerCase().includes(q) ||
+                      (x.partyName || '').toLowerCase().includes(q) ||
+                      (x.phone || '').toLowerCase().includes(q) ||
+                      (x.notes || '').toLowerCase().includes(q);
+                    if (!match) return false;
+                  }
+                  return true;
+                });
+                const totalEntriesAmt = filteredEntries.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+                return (
+                  <div className="space-y-4">
+                    <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                      <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                        <h3 className="text-base font-extrabold text-slate-900 m-0 flex items-center gap-1.5">
+                          <span>{tabTitleMap.title}</span>
+                          <ChevronDown className="h-4 w-4 text-slate-400" />
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (saleSubTab === 'sale_return') openReturnModalForOrder();
+                            else setShowSaleEntryModal(saleSubTab);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#e11d48] hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> {tabTitleMap.addLabel}
+                        </button>
+                      </div>
+                      <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center gap-2.5 text-xs">
+                        <span className="font-bold text-slate-500">Filter by :</span>
+                        <select
+                          value={estPeriodFilter}
+                          onChange={(e) => setEstPeriodFilter(e.target.value as typeof estPeriodFilter)}
+                          className="px-3 py-1.5 rounded-full bg-[#dbeafe]/70 text-slate-800 font-bold border border-blue-200 focus:outline-none"
+                        >
+                          <option value="today">Today</option>
+                          <option value="yesterday">Yesterday</option>
+                          <option value="this_week">This Week</option>
+                          <option value="this_month">This Month</option>
+                          <option value="this_year">This Year ({thisYear})</option>
+                          <option value="all">All Time</option>
+                          <option value="custom">Custom Date</option>
+                        </select>
+                        {estPeriodFilter === 'custom' && (
+                          <div className="inline-flex items-center gap-1.5 bg-white border border-blue-200 rounded-full px-3 py-1">
+                            <input
+                              type="date"
+                              value={saleDateFrom}
+                              onChange={(e) => setSaleDateFrom(e.target.value)}
+                              className="bg-transparent text-xs font-mono font-semibold text-slate-800 focus:outline-none"
+                            />
+                            <span className="text-slate-400">to</span>
+                            <input
+                              type="date"
+                              value={saleDateTo}
+                              onChange={(e) => setSaleDateTo(e.target.value)}
+                              className="bg-transparent text-xs font-mono font-semibold text-slate-800 focus:outline-none"
+                            />
+                          </div>
+                        )}
+                        <span className="px-3 py-1.5 rounded-full bg-[#dbeafe]/70 text-slate-700 font-semibold border border-blue-200">
+                          {activeFirm.name}
+                        </span>
+                      </div>
+                      <div className="p-5">
+                        <div className="inline-block min-w-[280px] rounded-xl border border-slate-200 bg-[#f8fafc] px-4 py-3.5 shadow-2xs">
+                          <div className="text-xs font-semibold text-slate-500">{tabTitleMap.totalLabel}</div>
+                          <div className="text-xl font-black font-mono text-slate-900 mt-1">
+                            ₹ {fmtINR(totalEntriesAmt)}
+                          </div>
+                          <div className="mt-2 pt-2 border-t border-slate-200 flex items-center gap-3 text-[11px] font-semibold">
+                            <span className="text-slate-600">
+                              Records: <strong className="font-mono text-slate-900">{filteredEntries.length}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                      <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-sm font-extrabold text-slate-900">Transactions</span>
+                        <div className="relative w-64">
+                          <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={estSearch}
+                            onChange={(e) => setEstSearch(e.target.value)}
+                            placeholder="Search party, ref no, phone..."
+                            className="w-full pl-8 pr-3 py-1.5 rounded-full border border-slate-200 text-xs focus:outline-none focus:border-blue-500"
+                          />
+                        </div>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
+                            <tr>
+                              <th className="px-4 py-2.5">Date</th>
+                              <th className="px-4 py-2.5">Reference no</th>
+                              <th className="px-4 py-2.5">Party Name</th>
+                              <th className="px-4 py-2.5">Mode</th>
+                              <th className="px-4 py-2.5 text-right">Amount</th>
+                              <th className="px-4 py-2.5">Status</th>
+                              {activeUser.permissions.canDeleteRecords && (
+                                <th className="px-4 py-2.5 text-right">Actions</th>
+                              )}
                             </tr>
-                          ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {filteredEntries.length === 0 ? (
+                              <tr>
+                                <td
+                                  colSpan={activeUser.permissions.canDeleteRecords ? 7 : 6}
+                                  className="px-4 py-10 text-center text-slate-400"
+                                >
+                                  No entries found. Click <strong>+ {tabTitleMap.addLabel}</strong> to create one.
+                                </td>
+                              </tr>
+                            ) : (
+                              filteredEntries.map((entry, idx) => {
+                                const dispDate = (entry.date || '').includes('-')
+                                  ? entry.date.split('-').reverse().join('/')
+                                  : entry.date || '—';
+                                return (
+                                  <tr
+                                    key={entry.id}
+                                    className={`transition-colors ${
+                                      idx === 0 ? 'bg-[#dbeafe]/50 hover:bg-[#dbeafe]/80' : 'hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    <td className="px-4 py-3 font-mono text-slate-700 font-semibold">{dispDate}</td>
+                                    <td className="px-4 py-3 font-mono text-slate-600">{entry.refNo}</td>
+                                    <td className="px-4 py-3">
+                                      <div className="font-bold text-slate-900">{entry.partyName}</div>
+                                      {entry.notes && (
+                                        <div className="text-[10px] text-slate-500">{entry.notes}</div>
+                                      )}
+                                    </td>
+                                    <td className="px-4 py-3 text-slate-600">{entry.paymentMode}</td>
+                                    <td className="px-4 py-3 text-right font-mono font-bold text-slate-900">
+                                      ₹ {fmtINR(entry.amount)}
+                                    </td>
+                                    <td className="px-4 py-3 font-bold">
+                                      {entry.kind === 'sale_return' ? (
+                                        <span
+                                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                                            entry.returnVerificationStatus === 'rejected'
+                                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                              : entry.returnVerificationStatus === 'pending'
+                                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                          }`}
+                                        >
+                                          {entry.returnVerificationStatus === 'rejected'
+                                            ? 'Rejected'
+                                            : entry.returnVerificationStatus === 'pending'
+                                              ? 'Pending Admin Verification'
+                                              : 'Verified'}
+                                        </span>
+                                      ) : (
+                                        <span className="text-emerald-600">Recorded</span>
+                                      )}
+                                    </td>
+                                    {activeUser.permissions.canDeleteRecords && (
+                                      <td className="px-4 py-3 text-right">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteSaleEntry(entry)}
+                                          className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors"
+                                          title={`Delete ${entry.refNo}`}
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                      </td>
+                                    )}
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -3988,6 +5444,131 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                   openAddExpenseTrigger={addExpenseTrigger}
                   onToast={showToast}
                 />
+              ) : purchaseSubTab === 'purchase_return' ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-lg font-extrabold text-slate-900 m-0">
+                        Purchase Return / Debit Note
+                      </h2>
+                      <p className="text-xs text-slate-500 m-0">
+                        Automatically synced from verified Sale Returns &amp; manual supplier purchase returns
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPurchaseSubTab('purchases')}
+                        className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold"
+                      >
+                        Purchase Bills
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPurchaseForm((prev) => ({
+                            ...prev,
+                            type: 'purchase_return',
+                            category: 'Purchase Return / Debit Note',
+                          }));
+                          setShowPurchaseModal(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                      >
+                        <Plus className="h-4 w-4" /> Add Purchase Return
+                      </button>
+                    </div>
+                  </div>
+
+                  {(() => {
+                    const purchaseReturnsOnly = firmPurchases.filter((p) => p.type === 'purchase_return');
+                    const totalReturnAmt = purchaseReturnsOnly.reduce(
+                      (s, p) => s + (Number(p.totalAmount) || 0),
+                      0
+                    );
+                    const autoFromSalesCount = purchaseReturnsOnly.filter((p) => Boolean(p.sourceReturnId)).length;
+                    return (
+                      <>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                            <div className="text-[11px] font-bold text-slate-500 uppercase">Purchase Returns</div>
+                            <div className="text-lg font-black text-slate-900 mt-0.5">{purchaseReturnsOnly.length}</div>
+                            <div className="text-[10px] text-rose-600 font-semibold mt-0.5">
+                              {autoFromSalesCount} auto from Sale Returns
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3.5 shadow-xs">
+                            <div className="text-[11px] font-bold text-rose-700 uppercase">Total Purchase Return</div>
+                            <div className="text-lg font-black font-mono text-rose-700 mt-0.5">
+                              ₹{fmtINR(totalReturnAmt)}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3.5 shadow-xs">
+                            <div className="text-[11px] font-bold text-blue-700 uppercase">P&amp;L Cost Reduction</div>
+                            <div className="text-xs font-semibold text-blue-800 mt-1">
+                              Automatically deducted from Total Direct Purchases
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+                          <table className="w-full text-xs text-left">
+                            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                              <tr>
+                                <th className="px-4 py-3">Date</th>
+                                <th className="px-4 py-3">Return No</th>
+                                <th className="px-4 py-3">Order / Supplier</th>
+                                <th className="px-4 py-3">Linked Sale Return / Notes</th>
+                                <th className="px-4 py-3 text-right">Return Amount (₹)</th>
+                                <th className="px-4 py-3 text-right">Action</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {purchaseReturnsOnly.length === 0 ? (
+                                <tr>
+                                  <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                                    No purchase returns yet. Verified Sale Returns automatically create a Purchase Return here.
+                                  </td>
+                                </tr>
+                              ) : (
+                                purchaseReturnsOnly.map((p) => (
+                                  <tr key={p.id} className="hover:bg-slate-50">
+                                    <td className="px-4 py-2.5 text-slate-500">{p.date}</td>
+                                    <td className="px-4 py-2.5 font-mono font-bold text-rose-700">{p.billNo}</td>
+                                    <td className="px-4 py-2.5 font-semibold text-slate-900">
+                                      {p.partyName}
+                                      {p.sourceOrderNo && (
+                                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-bold">
+                                          {p.sourceOrderNo}
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="px-4 py-2.5 text-slate-600">{p.notes || p.category}</td>
+                                    <td className="px-4 py-2.5 text-right font-mono font-bold text-rose-700">
+                                      ₹{fmtINR(p.totalAmount)}
+                                    </td>
+                                    <td className="px-4 py-2.5 text-right">
+                                      {activeUser.permissions.canDeleteRecords && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeletePurchase(p.id)}
+                                          className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"
+                                          title="Delete Purchase Return"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </>
               ) : (
                 <>
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -4052,7 +5633,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     </div>
 
                     <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-                      <table className="w-full text-xs text-left">
+                <table className="w-full text-xs text-left">
                         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                           <tr>
                             <th className="px-4 py-3">Date</th>
@@ -4226,6 +5807,24 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
 
           {/* ---------------- 8. REPORTS ---------------- */}
           {section === 'reports' && (
+            <ReportsCenter
+              activeFirm={activeFirm}
+              isAdmin={isAdmin}
+              erpState={erpState}
+              activeReport={activeReport}
+              onChangeActiveReport={setActiveReport}
+              firmSaleOrders={firmSaleOrders}
+              allFirmSaleOrders={allFirmSaleOrders}
+              firmEstimations={firmEstimations}
+              firmPurchases={firmPurchases}
+              firmSaleEntries={firmSaleEntries}
+              savedCustomProducts={savedCustomProducts}
+              allTransactions={allTransactions}
+            />
+          )}
+
+          {/* ---------------- 8B. LEGACY REPORTS (hidden) ---------------- */}
+          {false && section === 'reports' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -4265,6 +5864,41 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                           o.advancePaid,
                           o.balanceDue,
                         ])
+                      );
+                    } else if (activeReport === 'total_receivable') {
+                      exportCsv(
+                        'Total_Receivable_Report.csv',
+                        ['Order No', 'Date', 'Client', 'Phone', 'Grand Total', 'Advance Paid', 'Receivable Balance'],
+                        firmSaleOrders
+                          .filter((o) => o.balanceDue > 0)
+                          .map((o) => [
+                            o.orderNo,
+                            o.orderDate,
+                            o.client,
+                            o.phone || '',
+                            o.grandTotal,
+                            o.advancePaid,
+                            o.balanceDue,
+                          ])
+                      );
+                    } else if (activeReport === 'advance_verification_report') {
+                      exportCsv(
+                        'Advance_Verification_Report.csv',
+                        ['Order No', 'Order Date', 'Client', 'Payment Type', 'Order Total', 'Advance Paid', 'Balance Due', 'Status', 'Entered By', 'Verified By'],
+                        allFirmSaleOrders
+                          .filter((o) => Number(o.advancePaid) > 0 || o.advanceVerificationStatus === 'rejected')
+                          .map((o) => [
+                            o.orderNo,
+                            o.orderDate,
+                            o.client,
+                            o.paymentType || 'Cash',
+                            o.grandTotal,
+                            o.advancePaid,
+                            o.balanceDue,
+                            o.advanceVerificationStatus || 'verified',
+                            o.advanceReportedBy || '',
+                            o.advanceVerifiedBy || '',
+                          ])
                       );
                     } else if (activeReport === 'daybook') {
                       exportCsv(
@@ -4438,7 +6072,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     </div>
 
                     <div className="overflow-x-auto">
-                      <table className="w-full text-xs text-left">
+                <table className="w-full text-xs text-left">
                         <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase text-[11px]">
                           <tr>
                             <th className="px-4 py-3">Name</th>
@@ -4614,7 +6248,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
 
                     {/* Bank Ledger Table */}
                     <div className="overflow-x-auto">
-                      <table className="w-full text-xs text-left">
+                <table className="w-full text-xs text-left">
                         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                           <tr>
                             <th className="px-4 py-2.5">Date</th>
@@ -4752,7 +6386,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
 
                     {/* Cash Ledger Table */}
                     <div className="overflow-x-auto">
-                      <table className="w-full text-xs text-left">
+                <table className="w-full text-xs text-left">
                         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                           <tr>
                             <th className="px-4 py-2.5">Date</th>
@@ -4927,7 +6561,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
 
                     {/* Expenses Table */}
                     <div className="overflow-x-auto">
-                      <table className="w-full text-xs text-left">
+                <table className="w-full text-xs text-left">
                         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                           <tr>
                             <th className="px-4 py-2.5">Date</th>
@@ -5130,7 +6764,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
 
                     {/* Structured P&L Statement Table */}
                     <div className="overflow-x-auto">
-                      <table className="w-full text-xs text-left">
+                <table className="w-full text-xs text-left">
                         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                           <tr>
                             <th className="px-5 py-2.5">Particulars</th>
@@ -5305,6 +6939,119 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                   </div>
                 )}
 
+                {activeReport === 'advance_verification_report' ? (() => {
+                  const advOrders = allFirmSaleOrders.filter(
+                    (o) => Number(o.advancePaid) > 0 || o.advanceVerificationStatus === 'rejected'
+                  );
+                  const pendingAmt = advOrders
+                    .filter((o) => o.advanceVerificationStatus === 'pending')
+                    .reduce((s, o) => s + (Number(o.advancePaid) || 0), 0);
+                  const verifiedAmt = advOrders
+                    .filter((o) => (o.advanceVerificationStatus || 'verified') === 'verified')
+                    .reduce((s, o) => s + (Number(o.advancePaid) || 0), 0);
+                  return (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 pb-0">
+                        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
+                          <div className="text-[11px] font-bold text-amber-800">Pending Verification</div>
+                          <div className="text-lg font-black font-mono text-amber-900">
+                            ₹{fmtINR(pendingAmt)}
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                          <div className="text-[11px] font-bold text-emerald-800">Verified Advance</div>
+                          <div className="text-lg font-black font-mono text-emerald-900">
+                            ₹{fmtINR(verifiedAmt)}
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200">
+                          <div className="text-[11px] font-bold text-rose-800">Rejected Count</div>
+                          <div className="text-lg font-black font-mono text-rose-900">
+                            {advOrders.filter((o) => o.advanceVerificationStatus === 'rejected').length}
+                          </div>
+                        </div>
+                      </div>
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                          <tr>
+                            <th className="px-4 py-2.5">Date</th>
+                            <th className="px-4 py-2.5">Order No</th>
+                            <th className="px-4 py-2.5">Client</th>
+                            <th className="px-4 py-2.5">Payment Stages (Advance → Delivery)</th>
+                            <th className="px-4 py-2.5 text-right">Order Total (₹)</th>
+                            <th className="px-4 py-2.5 text-right">Total Paid (₹)</th>
+                            <th className="px-4 py-2.5">Status</th>
+                            <th className="px-4 py-2.5">Entered / Verified By</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {advOrders.length === 0 ? (
+                            <tr>
+                              <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
+                                No advance payment records found.
+                              </td>
+                            </tr>
+                          ) : (
+                            advOrders.map((o) => {
+                              const st = o.advanceVerificationStatus || 'verified';
+                              const stages =
+                                o.paymentHistory && o.paymentHistory.length > 0
+                                  ? o.paymentHistory
+                                  : [
+                                      {
+                                        id: 'init',
+                                        stage: 'Advance' as const,
+                                        amount: Number(o.advancePaid),
+                                        date: o.orderDate,
+                                        paymentType: o.paymentType || 'Cash',
+                                        enteredBy: o.advanceReportedBy || o.owner_name || 'Staff',
+                                        verificationStatus: st,
+                                        verifiedBy: o.advanceVerifiedBy,
+                                      },
+                                    ];
+                              return (
+                                <tr key={o.id} className="hover:bg-slate-50">
+                                  <td className="px-4 py-2.5 font-mono">{o.orderDate}</td>
+                                  <td className="px-4 py-2.5 font-mono font-bold">{o.orderNo}</td>
+                                  <td className="px-4 py-2.5 font-semibold">{o.client}</td>
+                                  <td className="px-4 py-2.5 space-y-1">
+                                    {stages.map((p) => (
+                                      <div key={p.id} className="text-[11px] text-slate-700">
+                                        <strong>{p.stage}</strong>: ₹{fmtINR(p.amount)} ({p.date} · {p.paymentType})
+                                      </div>
+                                    ))}
+                                  </td>
+                                  <td className="px-4 py-2.5 text-right font-mono">₹{fmtINR(o.grandTotal)}</td>
+                                  <td className="px-4 py-2.5 text-right font-mono font-bold text-emerald-700">
+                                    ₹{fmtINR(o.advancePaid)}
+                                  </td>
+                                  <td className="px-4 py-2.5">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold capitalize ${
+                                        st === 'pending'
+                                          ? 'bg-amber-100 text-amber-800'
+                                          : st === 'rejected'
+                                            ? 'bg-rose-100 text-rose-700'
+                                            : 'bg-emerald-100 text-emerald-700'
+                                      }`}
+                                    >
+                                      {st}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-2.5 text-[11px] text-slate-600">
+                                    <div>In: {o.advanceReportedBy || o.owner_name || '-'}</div>
+                                    <div>Ver: {o.advanceVerifiedBy || '-'}</div>
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })() : (
+                <>
                 <table className="w-full text-xs text-left">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                     <tr>
@@ -5346,6 +7093,8 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                       allTransactions
                         .filter((tx) => {
                           if (activeReport === 'sale_report') return tx.type === 'Sale Order';
+                          if (activeReport === 'total_receivable')
+                            return tx.type === 'Sale Order' && tx.balance > 0;
                           if (activeReport === 'estimation_report') return tx.type === 'Estimation';
                           if (activeReport === 'daybook')
                             return tx.date === new Date().toISOString().slice(0, 10);
@@ -5368,6 +7117,8 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     )}
                   </tbody>
                 </table>
+                </>
+                )}
                 </>
                 )}
               </div>
@@ -5498,6 +7249,328 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {/* ---------------- 10B. COMPLAINT REGISTER ---------------- */}
+          {section === 'complaint_register' && (
+            <div className="space-y-4">
+              {(() => {
+                const firmComplaints = (erpState.complaints || []).filter(
+                  (c) =>
+                    c.firmId === erpState.activeFirmId &&
+                    canUserAccessRecord(activeUser, c.owner_id) &&
+                    (!effectiveOwnerFilter || c.owner_id === effectiveOwnerFilter)
+                );
+                const openCnt = firmComplaints.filter((c) => c.status === 'Open').length;
+                const progCnt = firmComplaints.filter((c) => c.status === 'In Progress').length;
+                const resolvedCnt = firmComplaints.filter(
+                  (c) => c.status === 'Resolved' || c.status === 'Closed'
+                ).length;
+
+                const q = complaintSearch.trim().toLowerCase();
+                const visibleComplaints = firmComplaints.filter((c) => {
+                  if (complaintFilterStatus !== 'ALL' && c.status !== complaintFilterStatus) return false;
+                  if (complaintFilterCategory !== 'ALL') {
+                    const hasCat =
+                      c.defectCategory === complaintFilterCategory ||
+                      (c.defectItems || []).some((di) => di.category === complaintFilterCategory);
+                    if (!hasCat) return false;
+                  }
+                  if (q) {
+                    const itemsText = (c.defectItems || [])
+                      .map((di) => `${di.category} ${di.issue}`)
+                      .join(' ');
+                    const hay = `${c.complaintNo} ${c.sourceOrderNo || ''} ${c.partyName} ${c.phone} ${c.place || ''} ${c.defectCategory} ${c.defectIssue} ${itemsText} ${c.notes}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                  }
+                  return true;
+                });
+
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-lg font-extrabold text-slate-900 m-0">
+                          Complaint Register
+                        </h2>
+                        <p className="text-xs text-slate-500 m-0">
+                          Delivered &amp; Sale Order defect tracking (Manufacturing, Material, Hardware &amp; Finishing)
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openComplaintModalForOrder()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs"
+                      >
+                        <Plus className="h-4 w-4" /> Register Complaint
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                        <div className="text-[11px] font-bold text-slate-500 uppercase">Total Complaints</div>
+                        <div className="text-xl font-black text-slate-900 mt-0.5">{firmComplaints.length}</div>
+                      </div>
+                      <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3.5 shadow-xs">
+                        <div className="text-[11px] font-bold text-rose-700 uppercase">Open</div>
+                        <div className="text-xl font-black text-rose-700 mt-0.5">{openCnt}</div>
+                      </div>
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5 shadow-xs">
+                        <div className="text-[11px] font-bold text-amber-800 uppercase">In Progress</div>
+                        <div className="text-xl font-black text-amber-700 mt-0.5">{progCnt}</div>
+                      </div>
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 shadow-xs">
+                        <div className="text-[11px] font-bold text-emerald-700 uppercase">Resolved / Closed</div>
+                        <div className="text-xl font-black text-emerald-700 mt-0.5">{resolvedCnt}</div>
+                      </div>
+                    </div>
+
+                    {/* Filters */}
+                    <div className="bg-white rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-2.5 shadow-xs text-xs">
+                      <div className="relative flex-1 min-w-[220px]">
+                        <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={complaintSearch}
+                          onChange={(e) => setComplaintSearch(e.target.value)}
+                          placeholder="Search Complaint No., Order No., Client, Phone, or Issue..."
+                          className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-amber-400"
+                        />
+                      </div>
+                      <select
+                        value={complaintFilterCategory}
+                        onChange={(e) => setComplaintFilterCategory(e.target.value)}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700"
+                      >
+                        <option value="ALL">All Defect Categories</option>
+                        {COMPLAINT_DEFECT_CATEGORIES.map((cat) => (
+                          <option key={cat.category} value={cat.category}>
+                            {cat.category}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={complaintFilterStatus}
+                        onChange={(e) =>
+                          setComplaintFilterStatus(e.target.value as 'ALL' | ErpComplaint['status'])
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700"
+                      >
+                        <option value="ALL">All Statuses</option>
+                        <option value="Open">Open</option>
+                        <option value="In Progress">In Progress</option>
+                        <option value="Resolved">Resolved</option>
+                        <option value="Closed">Closed</option>
+                      </select>
+                    </div>
+
+                    {/* Table */}
+                    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                            <tr>
+                              <th className="px-4 py-3">Date / ID</th>
+                              <th className="px-4 py-3">Order &amp; Client</th>
+                              <th className="px-4 py-3">Defect Category &amp; Issue</th>
+                              <th className="px-4 py-3">Affected Items</th>
+                              <th className="px-4 py-3">Priority</th>
+                              <th className="px-4 py-3">Status</th>
+                              <th className="px-4 py-3 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {visibleComplaints.length === 0 ? (
+                              <tr>
+                                <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                                  No complaints found. Click &ldquo;Register Complaint&rdquo; or use the Complaint button on any Sale Order.
+                                </td>
+                              </tr>
+                            ) : (
+                              visibleComplaints.map((c) => {
+                                const linkedOrd = c.sourceOrderId
+                                  ? firmSaleOrders.find((o) => o.id === c.sourceOrderId)
+                                  : undefined;
+                                return (
+                                  <tr key={c.id} className="hover:bg-slate-50/80 align-top">
+                                    <td className="px-4 py-3">
+                                      <div className="font-mono font-bold text-slate-900">{c.complaintNo}</div>
+                                      <div className="text-[10px] font-mono text-slate-500">{c.date}</div>
+                                      <div className="text-[10px] text-slate-400 mt-0.5">By: {c.owner_name}</div>
+                                    </td>
+                                    <td className="px-4 py-3">
+                                      <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                                        <span>{c.partyName}</span>
+                                        {c.sourceOrderNo && (
+                                          <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-mono font-bold">
+                                            {c.sourceOrderNo}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {c.phone && <div className="text-[10px] text-slate-500">{c.phone}</div>}
+                                      {c.place && (
+                                        <div className="text-[10px] text-slate-600 font-semibold">
+                                          Place: {c.place}
+                                        </div>
+                                      )}
+                                      {c.notes && <div className="text-[10px] text-slate-500 mt-0.5">{c.notes}</div>}
+                                      {c.images && c.images.length > 0 && (
+                                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                          {c.images.map((src, imgIdx) => (
+                                            <a
+                                              key={imgIdx}
+                                              href={src}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              className="block border border-slate-200 rounded overflow-hidden hover:opacity-85"
+                                              title={`View Defect Photo ${imgIdx + 1}`}
+                                            >
+                                              <img
+                                                src={src}
+                                                alt={`Defect ${imgIdx + 1}`}
+                                                className="h-9 w-9 object-cover"
+                                              />
+                                            </a>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="px-4 py-3">
+                                      <div className="space-y-1">
+                                        {(c.defectItems && c.defectItems.length > 0
+                                          ? c.defectItems
+                                          : [{ category: c.defectCategory, issue: c.defectIssue }]
+                                        ).map((di, dIdx) => (
+                                          <div key={dIdx} className="flex flex-wrap items-center gap-1">
+                                            <span className="inline-block px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                              {di.category}
+                                            </span>
+                                            <span className="font-bold text-slate-800 text-[11px]">
+                                              {di.issue}
+                                            </span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                      {c.resolutionAction && (
+                                        <div className="text-[10px] text-slate-500 mt-0.5">
+                                          Action: {c.resolutionAction}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="px-4 py-3">
+                                      {c.affectedItems && c.affectedItems.length > 0 ? (
+                                        <div className="space-y-0.5">
+                                          {c.affectedItems.map((ai, i) => (
+                                            <div key={i} className="text-[11px] text-slate-700">
+                                              <span className="font-semibold">{ai.itemName.split('(')[0].trim()}</span>{' '}
+                                              <span className="font-mono text-rose-700 font-bold">
+                                                × {ai.affectedQty}
+                                              </span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      ) : (
+                                        <span className="text-[10px] text-slate-400">—</span>
+                                      )}
+                                    </td>
+                                    <td className="px-4 py-3">
+                                      <span
+                                        className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                          c.priority === 'Critical' || c.priority === 'High'
+                                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                            : c.priority === 'Medium'
+                                              ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                                        }`}
+                                      >
+                                        {c.priority}
+                                      </span>
+                                    </td>
+                                    <td className="px-4 py-3">
+                                      <select
+                                        value={c.status}
+                                        disabled={activeUser.role === 'Owner'}
+                                        onChange={(e) =>
+                                          handleUpdateComplaintStatus(
+                                            c.id,
+                                            e.target.value as ErpComplaint['status']
+                                          )
+                                        }
+                                        className={`px-2 py-1 rounded-lg border text-[11px] font-bold ${
+                                          c.status === 'Open'
+                                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                            : c.status === 'In Progress'
+                                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        }`}
+                                      >
+                                        <option value="Open">Open</option>
+                                        <option value="In Progress">In Progress</option>
+                                        <option value="Resolved">Resolved</option>
+                                        <option value="Closed">Closed</option>
+                                      </select>
+                                    </td>
+                                    <td className="px-4 py-3 text-right">
+                                      <div className="inline-flex items-center gap-1.5 relative">
+                                        {linkedOrd && !getOrderReturnSummary(linkedOrd).isFullyReturned && (
+                                          <button
+                                            type="button"
+                                            onClick={() => openReturnModalForOrder(linkedOrd)}
+                                            className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold"
+                                            title="Convert to Sale Return / Credit Note"
+                                          >
+                                            Sale Return
+                                          </button>
+                                        )}
+                                        {activeUser.permissions.canDeleteRecords && (
+                                          <div className="relative">
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setOpenComplaintActionId((cur) =>
+                                                  cur === c.id ? null : c.id
+                                                );
+                                              }}
+                                              className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                                              title="More actions"
+                                            >
+                                              <MoreVertical className="h-4 w-4" />
+                                            </button>
+                                            {openComplaintActionId === c.id && (
+                                              <div
+                                                onClick={(e) => e.stopPropagation()}
+                                                className="absolute right-0 mt-1 w-28 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-40 text-left"
+                                              >
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setOpenComplaintActionId(null);
+                                                    handleDeleteComplaint(c.id);
+                                                  }}
+                                                  className="w-full px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                                                >
+                                                  <Trash2 className="h-3.5 w-3.5" />
+                                                  Delete
+                                                </button>
+                                              </div>
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           )}
 
@@ -5736,6 +7809,202 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs">
+              {showSaleEntryModal === 'sale_return' && (
+                <div className="col-span-2 bg-rose-50/70 border border-rose-200 rounded-xl p-3 space-y-2.5">
+                  <div>
+                    <label className="block font-bold text-rose-900 mb-1">
+                      Select Sale Order (to Return Items)
+                    </label>
+                    <div className="relative mb-1.5">
+                      <Search className="h-3.5 w-3.5 text-rose-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={returnOrderSearch}
+                        onChange={(e) => setReturnOrderSearch(e.target.value)}
+                        placeholder="Search Sale Order No., Client, or Phone..."
+                        className="w-full pl-8 pr-7 py-1.5 rounded-lg border border-rose-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-rose-400"
+                      />
+                      {returnOrderSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setReturnOrderSearch('')}
+                          title="Clear search"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    {(() => {
+                      const q = returnOrderSearch.trim().toLowerCase();
+                      const filteredReturnOrders = q
+                        ? firmSaleOrders.filter(
+                            (o) =>
+                              o.id === returnOrderId ||
+                              (o.orderNo || '').toLowerCase().includes(q) ||
+                              (o.client || '').toLowerCase().includes(q) ||
+                              (o.phone || '').toLowerCase().includes(q)
+                          )
+                        : firmSaleOrders;
+                      return (
+                        <select
+                          value={returnOrderId}
+                          onChange={(e) => {
+                            const oid = e.target.value;
+                            const ord = firmSaleOrders.find((o) => o.id === oid);
+                            if (ord) {
+                              const summary = getOrderReturnSummary(ord);
+                              if (summary.isFullyReturned) {
+                                showToast(`All items in ${ord.orderNo} are already returned.`);
+                                return;
+                              }
+                              const nextMap: Record<number, number> = {};
+                              let totalRet = 0;
+                              const parts: string[] = [];
+                              (ord.items || []).forEach((it, idx) => {
+                                const rem = summary.remainingByIdx[idx] ?? (Number(it.qty) || 0);
+                                const unitPrice = getOrderItemUnitPrice(it);
+                                if (rem > 0) {
+                                  nextMap[idx] = rem;
+                                  totalRet += rem * unitPrice;
+                                  parts.push(`${it.name} × ${rem} qty`);
+                                }
+                              });
+                              setReturnOrderId(oid);
+                              setReturnQtyMap(nextMap);
+                              setSaleEntryForm((prev) => ({
+                                ...prev,
+                                partyName: ord.client || 'Walk-in Client',
+                                phone: ord.phone || '',
+                                refNo: `CN-${ord.orderNo || 'SO'}`,
+                                amount: totalRet > 0 ? String(Number(totalRet.toFixed(2))) : String(Number(ord.grandTotal) || ''),
+                                notes:
+                                  parts.length > 0
+                                    ? `Return from ${ord.orderNo}: ${parts.join(', ')}`
+                                    : `Return against ${ord.orderNo}`,
+                              }));
+                            } else {
+                              setReturnOrderId('');
+                              setReturnQtyMap({});
+                            }
+                          }}
+                          className="w-full px-3 py-2 rounded-lg border border-rose-300 bg-white font-semibold text-slate-800"
+                        >
+                          <option value="">
+                            {q
+                              ? `-- Select Sale Order (${filteredReturnOrders.length} found) --`
+                              : '-- Select Sale Order (Optional) --'}
+                          </option>
+                          {filteredReturnOrders.map((o) => {
+                            const sum = getOrderReturnSummary(o);
+                            return (
+                              <option key={o.id} value={o.id} disabled={sum.isFullyReturned}>
+                                {o.orderNo} · {o.client}{o.phone ? ` (${o.phone})` : ''} (₹{fmtINR(o.grandTotal)})
+                                {sum.isFullyReturned ? ' — Already Returned' : ''}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      );
+                    })()}
+                  </div>
+
+                  {(() => {
+                    const selectedOrd = firmSaleOrders.find((o) => o.id === returnOrderId);
+                    if (!selectedOrd || !(selectedOrd.items || []).length) return null;
+                    return (
+                      <div className="bg-white rounded-lg border border-rose-200 overflow-hidden">
+                        <table className="w-full text-[11px]">
+                          <thead className="bg-rose-50 text-rose-900 font-bold">
+                            <tr>
+                              <th className="px-2.5 py-1.5 text-left">Item</th>
+                              <th className="px-2 py-1.5 text-right">Sold</th>
+                              <th className="px-2 py-1.5 text-right">Rate (₹)</th>
+                              <th className="px-2 py-1.5 text-right">Return Qty</th>
+                              <th className="px-2.5 py-1.5 text-right">Return (₹)</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {(selectedOrd.items || []).map((it, idx) => {
+                              const sold = Number(it.qty) || 0;
+                              const selSummary = getOrderReturnSummary(selectedOrd);
+                              const maxRem = selSummary.remainingByIdx[idx] ?? sold;
+                              const alreadyRet = Math.max(0, sold - maxRem);
+                              const unitPrice = getOrderItemUnitPrice(it);
+                              const rQty = Math.min(maxRem, Math.max(0, Number(returnQtyMap[idx]) || 0));
+                              const rAmt = rQty * unitPrice;
+                              return (
+                                <tr key={idx}>
+                                  <td className="px-2.5 py-1.5 font-semibold text-slate-800">
+                                    <div>{it.name}</div>
+                                    {alreadyRet > 0 && (
+                                      <div className="text-[10px] font-bold text-rose-600">
+                                        Returned: {alreadyRet} · Remaining: {maxRem}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="px-2 py-1.5 text-right font-mono">{sold}</td>
+                                  <td className="px-2 py-1.5 text-right font-mono">
+                                    ₹{fmtINR(unitPrice)}
+                                  </td>
+                                  <td className="px-2 py-1.5 text-right">
+                                    {maxRem <= 0 ? (
+                                      <span className="inline-block px-2 py-1 rounded bg-slate-100 text-slate-500 text-[10px] font-bold">
+                                        Returned
+                                      </span>
+                                    ) : (
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        max={maxRem}
+                                        value={rQty || ''}
+                                        placeholder="0"
+                                        onChange={(e) => {
+                                          const val = Math.min(
+                                            maxRem,
+                                            Math.max(0, parseFloat(e.target.value) || 0)
+                                          );
+                                          const nextMap = { ...returnQtyMap, [idx]: val };
+                                          setReturnQtyMap(nextMap);
+                                          let totalRet = 0;
+                                          const parts: string[] = [];
+                                          (selectedOrd.items || []).forEach((rowIt, rIdx) => {
+                                            const rowMax = selSummary.remainingByIdx[rIdx] ?? (Number(rowIt.qty) || 0);
+                                            const q = Math.min(
+                                              rowMax,
+                                              Math.max(0, Number(nextMap[rIdx]) || 0)
+                                            );
+                                          if (q > 0) {
+                                            totalRet += q * getOrderItemUnitPrice(rowIt);
+                                            parts.push(`${rowIt.name} × ${q} qty`);
+                                          }
+                                        });
+                                        setSaleEntryForm((prev) => ({
+                                          ...prev,
+                                          amount: totalRet > 0 ? String(Number(totalRet.toFixed(2))) : '',
+                                          notes:
+                                            parts.length > 0
+                                              ? `Return from ${selectedOrd.orderNo}: ${parts.join(', ')}`
+                                              : `Return against ${selectedOrd.orderNo}`,
+                                        }));
+                                      }}
+                                      className="w-16 px-1.5 py-1 rounded border border-slate-300 text-right font-mono font-bold text-rose-700"
+                                      />
+                                    )}
+                                  </td>
+                                  <td className="px-2.5 py-1.5 text-right font-mono font-bold text-rose-700">
+                                    ₹{fmtINR(rAmt)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Client / Party Name *</label>
                 <input
@@ -5813,6 +8082,447 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
         </div>
       )}
 
+      {/* ==================== REGISTER COMPLAINT MODAL ==================== */}
+      {showComplaintModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveComplaint}
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full p-5 space-y-3.5 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900 m-0">
+                  Register Product Complaint
+                </h3>
+                <p className="text-[11px] text-slate-500 m-0">
+                  Connect delivered / confirmed Sale Order &amp; record defect details
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowComplaintModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="col-span-2 bg-amber-50/70 border border-amber-200 rounded-xl p-3 space-y-2.5">
+                <div>
+                  <label className="block font-bold text-amber-900 mb-1">
+                    Select Delivered / Sale Order
+                  </label>
+                  <div className="relative mb-1.5">
+                    <Search className="h-3.5 w-3.5 text-amber-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={complaintOrderSearch}
+                      onChange={(e) => setComplaintOrderSearch(e.target.value)}
+                      placeholder="Search Sale Order No., Client, or Phone..."
+                      className="w-full pl-8 pr-7 py-1.5 rounded-lg border border-amber-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-amber-400"
+                    />
+                    {complaintOrderSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setComplaintOrderSearch('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  {(() => {
+                    const q = complaintOrderSearch.trim().toLowerCase();
+                    const filteredOrders = q
+                      ? firmSaleOrders.filter(
+                          (o) =>
+                            o.id === complaintOrderId ||
+                            (o.orderNo || '').toLowerCase().includes(q) ||
+                            (o.client || '').toLowerCase().includes(q) ||
+                            (o.phone || '').toLowerCase().includes(q)
+                        )
+                      : firmSaleOrders;
+                    return (
+                      <select
+                        value={complaintOrderId}
+                        onChange={(e) => {
+                          const oid = e.target.value;
+                          const ord = firmSaleOrders.find((o) => o.id === oid);
+                          if (ord) {
+                            const nextMap: Record<number, number> = {};
+                            const parts: string[] = [];
+                            (ord.items || []).forEach((it, idx) => {
+                              const sold = Number(it.qty) || 0;
+                              if (sold > 0) {
+                                nextMap[idx] = 1;
+                                parts.push(`${it.name} × 1 qty`);
+                              }
+                            });
+                            setComplaintOrderId(oid);
+                            setComplaintQtyMap(nextMap);
+                            setComplaintForm((prev) => ({
+                              ...prev,
+                              partyName: ord.client || 'Walk-in Client',
+                              phone: ord.phone || '',
+                              place:
+                                (ord as unknown as { place?: string; sitePlace?: string; address?: string }).place ||
+                                (ord as unknown as { sitePlace?: string }).sitePlace ||
+                                (ord as unknown as { address?: string }).address ||
+                                prev.place,
+                              notes:
+                                parts.length > 0
+                                  ? `Complaint on ${ord.orderNo}: ${parts.join(', ')}`
+                                  : `Complaint on ${ord.orderNo}`,
+                            }));
+                          } else {
+                            setComplaintOrderId('');
+                            setComplaintQtyMap({});
+                          }
+                        }}
+                        className="w-full px-3 py-2 rounded-lg border border-amber-300 bg-white font-semibold text-slate-800"
+                      >
+                        <option value="">
+                          {q
+                            ? `-- Select Sale Order (${filteredOrders.length} found) --`
+                            : '-- Select Sale Order (Optional) --'}
+                        </option>
+                        {filteredOrders.map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.orderNo} · {o.client}
+                            {o.phone ? ` (${o.phone})` : ''} (₹{fmtINR(o.grandTotal)})
+                          </option>
+                        ))}
+                      </select>
+                    );
+                  })()}
+                </div>
+
+                {(() => {
+                  const selectedOrd = firmSaleOrders.find((o) => o.id === complaintOrderId);
+                  if (!selectedOrd || !(selectedOrd.items || []).length) return null;
+                  return (
+                    <div className="bg-white rounded-lg border border-amber-200 overflow-hidden">
+                      <table className="w-full text-[11px]">
+                        <thead className="bg-amber-50 text-amber-900 font-bold">
+                          <tr>
+                            <th className="px-2.5 py-1.5 text-left">Item</th>
+                            <th className="px-2 py-1.5 text-right">Sold Qty</th>
+                            <th className="px-2.5 py-1.5 text-right">Affected Qty</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {(selectedOrd.items || []).map((it, idx) => {
+                            const sold = Number(it.qty) || 0;
+                            const affQty = Math.min(sold, Math.max(0, Number(complaintQtyMap[idx]) || 0));
+                            return (
+                              <tr key={idx}>
+                                <td className="px-2.5 py-1.5 font-semibold text-slate-800">
+                                  {it.name}
+                                </td>
+                                <td className="px-2 py-1.5 text-right font-mono">{sold}</td>
+                                <td className="px-2.5 py-1.5 text-right">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={sold}
+                                    value={affQty || ''}
+                                    placeholder="0"
+                                    onChange={(e) => {
+                                      const val = Math.min(sold, Math.max(0, parseFloat(e.target.value) || 0));
+                                      setComplaintQtyMap((prev) => ({ ...prev, [idx]: val }));
+                                    }}
+                                    className="w-16 px-1.5 py-1 rounded border border-slate-300 text-right font-mono font-bold text-amber-800"
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Defect Category *</label>
+                <select
+                  value={complaintForm.defectCategory}
+                  onChange={(e) => {
+                    const cat = e.target.value;
+                    const found = COMPLAINT_DEFECT_CATEGORIES.find((x) => x.category === cat);
+                    setComplaintForm((prev) => ({
+                      ...prev,
+                      defectCategory: cat,
+                      defectIssue: found?.issues[0] || '',
+                    }));
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-semibold"
+                >
+                  {COMPLAINT_DEFECT_CATEGORIES.map((cat) => (
+                    <option key={cat.category} value={cat.category}>
+                      {cat.category}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Specific Issue *</label>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={complaintForm.defectIssue}
+                    onChange={(e) =>
+                      setComplaintForm((prev) => ({ ...prev, defectIssue: e.target.value }))
+                    }
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 bg-white font-semibold"
+                  >
+                    {(
+                      COMPLAINT_DEFECT_CATEGORIES.find(
+                        (x) => x.category === complaintForm.defectCategory
+                      )?.issues || []
+                    ).map((iss) => (
+                      <option key={iss} value={iss}>
+                        {iss}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cat = complaintForm.defectCategory;
+                      const iss = complaintForm.defectIssue;
+                      if (!cat || !iss) return;
+                      setComplaintIssues((prev) =>
+                        prev.some((x) => x.category === cat && x.issue === iss)
+                          ? prev
+                          : [...prev, { category: cat, issue: iss }]
+                      );
+                    }}
+                    className="px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold shrink-0"
+                    title="Add this issue to complaint"
+                  >
+                    + Add
+                  </button>
+                </div>
+              </div>
+
+              {/* Multiple Issues Quick Toggle & Selected List */}
+              <div className="col-span-2 bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold uppercase text-slate-500 mr-1">
+                    Quick Add ({complaintForm.defectCategory}):
+                  </span>
+                  {(
+                    COMPLAINT_DEFECT_CATEGORIES.find(
+                      (x) => x.category === complaintForm.defectCategory
+                    )?.issues || []
+                  ).map((iss) => {
+                    const active = complaintIssues.some(
+                      (x) => x.category === complaintForm.defectCategory && x.issue === iss
+                    );
+                    return (
+                      <button
+                        key={iss}
+                        type="button"
+                        onClick={() => {
+                          const cat = complaintForm.defectCategory;
+                          setComplaintIssues((prev) =>
+                            active
+                              ? prev.filter((x) => !(x.category === cat && x.issue === iss))
+                              : [...prev, { category: cat, issue: iss }]
+                          );
+                        }}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors ${
+                          active
+                            ? 'bg-amber-600 text-white border-amber-600'
+                            : 'bg-white text-slate-700 border-slate-300 hover:border-amber-400'
+                        }`}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {iss}
+                      </button>
+                    );
+                  })}
+                </div>
+                {complaintIssues.length > 0 && (
+                  <div className="pt-1.5 border-t border-slate-200 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-extrabold text-slate-700">
+                      Added Issues ({complaintIssues.length}):
+                    </span>
+                    {complaintIssues.map((di, idx) => (
+                      <span
+                        key={`${di.category}-${di.issue}`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold"
+                      >
+                        <span>
+                          {di.category}: {di.issue}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setComplaintIssues((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="text-amber-700 hover:text-rose-700"
+                          title="Remove issue"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Client / Party Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={complaintForm.partyName}
+                  onChange={(e) =>
+                    setComplaintForm((prev) => ({ ...prev, partyName: e.target.value }))
+                  }
+                  placeholder="Client name"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Phone</label>
+                <input
+                  type="text"
+                  value={complaintForm.phone}
+                  onChange={(e) => setComplaintForm((prev) => ({ ...prev, phone: e.target.value }))}
+                  placeholder="Phone number"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                />
+              </div>
+
+              <div className="col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Place / Site Location</label>
+                <input
+                  type="text"
+                  value={complaintForm.place}
+                  onChange={(e) => setComplaintForm((prev) => ({ ...prev, place: e.target.value }))}
+                  placeholder="Enter site / delivery place (e.g. Calicut, Malappuram...)"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Priority</label>
+                <select
+                  value={complaintForm.priority}
+                  onChange={(e) =>
+                    setComplaintForm((prev) => ({
+                      ...prev,
+                      priority: e.target.value as ErpComplaint['priority'],
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                >
+                  <option value="Low">Low</option>
+                  <option value="Medium">Medium</option>
+                  <option value="High">High</option>
+                  <option value="Critical">Critical</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Resolution Action</label>
+                <select
+                  value={complaintForm.resolutionAction}
+                  onChange={(e) =>
+                    setComplaintForm((prev) => ({ ...prev, resolutionAction: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                >
+                  <option value="Pending Inspection">Pending Inspection</option>
+                  <option value="Site Repair / Service">Site Repair / Service</option>
+                  <option value="Replacement">Replacement</option>
+                  <option value="Credit Note / Sale Return">Credit Note / Sale Return</option>
+                </select>
+              </div>
+
+              <div className="col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Complaint Details / Notes</label>
+                <input
+                  type="text"
+                  value={complaintForm.notes}
+                  onChange={(e) => setComplaintForm((prev) => ({ ...prev, notes: e.target.value }))}
+                  placeholder="Describe defect details, site location, or remarks..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                />
+              </div>
+
+              <div className="col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">
+                  Attach Defect Photos / Images
+                </label>
+                <div className="border border-dashed border-slate-300 rounded-xl p-3 bg-slate-50/70 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={(e) => {
+                        void handleUploadComplaintImages(e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-amber-100 file:text-amber-800 hover:file:bg-amber-200 cursor-pointer"
+                    />
+                    <span className="text-[10px] text-slate-400">
+                      Up to 8 photos (attached in Complaint &amp; Damage Report PDF)
+                    </span>
+                  </div>
+                  {complaintImages.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {complaintImages.map((src, idx) => (
+                        <div
+                          key={idx}
+                          className="relative group border border-slate-300 rounded-lg overflow-hidden bg-white"
+                        >
+                          <img
+                            src={src}
+                            alt={`Attachment ${idx + 1}`}
+                            className="h-16 w-16 object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setComplaintImages((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="absolute top-0.5 right-0.5 h-5 w-5 rounded-full bg-slate-900/75 text-white flex items-center justify-center hover:bg-rose-600"
+                            title="Remove photo"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowComplaintModal(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs"
+              >
+                Save Complaint
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* ==================== ADD PURCHASE / EXPENSE MODAL ==================== */}
       {showPurchaseModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -5837,11 +8547,15 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 <select
                   value={purchaseForm.type}
                   onChange={(e) =>
-                    setPurchaseForm({ ...purchaseForm, type: e.target.value as 'purchase' | 'expense' })
+                    setPurchaseForm({
+                      ...purchaseForm,
+                      type: e.target.value as 'purchase' | 'expense' | 'purchase_return',
+                    })
                   }
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
                 >
                   <option value="purchase">Purchase (Supplier Bill)</option>
+                  <option value="purchase_return">Purchase Return / Debit Note</option>
                   <option value="expense">Factory / Office Expense</option>
                 </select>
               </div>

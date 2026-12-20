@@ -1,7 +1,7 @@
 // APP LICENSE CONFIGURATION
-// Extended by 2 days from Dec 7, 2026 (valid through end of Dec 9, 2026)
-export const LICENSE_EXPIRY = '2026-12-09';
-export const LICENSE_EXPIRY_DISPLAY = 'Dec 9, 2026';
+// Extended by 30 additional days from Dec 17, 2026 (valid through end of Jan 16, 2027)
+export const LICENSE_EXPIRY = '2027-01-16';
+export const LICENSE_EXPIRY_DISPLAY = 'Jan 16, 2027';
 export const LICENSE_WARNING_DAYS = 3;
 
 export interface LicenseStatus {

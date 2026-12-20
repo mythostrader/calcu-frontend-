@@ -9,7 +9,7 @@ export const ERP_BACKUPS_KEY = 'NSDW_ERP_AUTO_BACKUPS_V1';
 export const ERP_UPDATE_EVENT = 'nsdw-erp-state-updated';
 export const ERP_AUTH_SESSION_KEY = 'NSDW_ERP_AUTH_SESSION_V1';
 
-export type ErpUserRole = 'Admin' | 'Manager' | 'Sales' | 'Accountant';
+export type ErpUserRole = 'Admin' | 'Owner' | 'Manager' | 'Sales' | 'Accountant';
 
 export interface ErpRolePermissions {
   canEditPrices: boolean;
@@ -26,6 +26,7 @@ export interface ErpUser {
   name: string;
   username?: string;
   pin?: string;
+  gender?: 'male' | 'female';
   email: string;
   phone: string;
   role: ErpUserRole;
@@ -99,7 +100,7 @@ export interface ErpParty {
 export interface ErpPurchaseExpense {
   id: string;
   firmId: string;
-  type: 'purchase' | 'expense';
+  type: 'purchase' | 'expense' | 'purchase_return';
   partyName: string;
   phone: string;
   category: string;
@@ -113,6 +114,7 @@ export interface ErpPurchaseExpense {
   rewardClaimId?: string;
   sourceOrderId?: string;
   sourceOrderNo?: string;
+  sourceReturnId?: string;
   saleOrderTotal?: number;
   notes: string;
   createdAt: string;
@@ -136,13 +138,13 @@ export interface ErpCashBankTx {
   id: string;
   firmId: string;
   type:
-    | 'add_cash'
-    | 'reduce_cash'
-    | 'cash_to_bank'
-    | 'bank_to_cash'
-    | 'bank_to_bank'
-    | 'bank_adjust_add'
-    | 'bank_adjust_reduce';
+  | 'add_cash'
+  | 'reduce_cash'
+  | 'cash_to_bank'
+  | 'bank_to_cash'
+  | 'bank_to_bank'
+  | 'bank_adjust_add'
+  | 'bank_adjust_reduce';
   fromAccountId?: string; // 'cash' or bank.id
   toAccountId?: string;   // 'cash' or bank.id
   amount: number;
@@ -236,6 +238,18 @@ export interface ErpSaleSubEntry {
   paymentMode: string;
   paymentStatus?: 'Paid' | 'Pending';
   rewardClaimId?: string;
+  sourceOrderId?: string;
+  sourceOrderNo?: string;
+  returnedItems?: Array<{
+    itemName: string;
+    soldQty: number;
+    returnQty: number;
+    unitPrice: number;
+    returnAmount: number;
+  }>;
+  returnVerificationStatus?: 'pending' | 'verified' | 'rejected';
+  returnVerifiedBy?: string;
+  returnVerifiedAt?: string;
   notes: string;
   createdAt: string;
 }
@@ -330,6 +344,8 @@ export interface ErpSettings {
 export interface ErpTaxInvoiceItem {
   id: string;
   name: string;
+  width?: number;
+  height?: number;
   widthHeightText: string;
   qty: number;
   unit: string;
@@ -374,6 +390,196 @@ export interface ErpTaxInvoice {
   updatedAt: string;
 }
 
+export interface ErpOrderRewardApproval {
+  orderId: string;
+  orderNo: string;
+  staffId: string;
+  staffName: string;
+  rewardAmount: number;
+  status: 'APPROVED' | 'REJECTED';
+  reviewedBy: string;
+  reviewedByName: string;
+  reviewedAt: string;
+  note?: string;
+}
+
+export type StationeryUnit = 'Pieces' | 'Books' | 'Boxes' | 'Reams' | 'Packets';
+
+export interface ErpStationeryItem {
+  id: string;
+  firmId: string;
+  name: string;
+  item_code?: string;
+  category?: string;
+  unit: StationeryUnit;
+  purchase_price?: number;
+  stock: number;
+  damage_pending?: number;
+  minimum_stock: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ErpStationeryDamageStatus = 'pending' | 'approved' | 'usable' | 'rejected';
+
+export interface ErpStationeryDamageReport {
+  id: string;
+  report_no: number;
+  firmId: string;
+  item_id: string;
+  item_name: string;
+  unit: StationeryUnit;
+  reported_qty: number;
+  confirmed_damaged_qty: number;
+  usable_returned_qty: number;
+  reported_date: string;
+  verified_date?: string;
+  reported_by_id: string;
+  reported_by_name: string;
+  verified_by_name?: string;
+  status: ErpStationeryDamageStatus;
+  note?: string;
+  photo_data_url?: string;
+  rejection_reason?: string;
+}
+
+export type StationeryPurchaseStatus = 'draft' | 'received';
+
+export interface ErpStationeryPurchase {
+  id: string;
+  firmId: string;
+  item_id: string;
+  item_name: string;
+  unit: StationeryUnit;
+  quantity: number;
+  unit_cost: number;
+  total_cost: number;
+  supplier: string;
+  bill_no: string;
+  status?: StationeryPurchaseStatus;
+  stock_applied?: boolean;
+  purchased_at: string;
+  received_at?: string;
+  recorded_by: string;
+}
+
+export interface ErpStationerySettings {
+  storeTitle: string;
+  defaultMinStock: number;
+  allowLowStockAlert: boolean;
+}
+
+export interface ErpStationeryRequestLine {
+  item_id: string;
+  item_name: string;
+  unit: StationeryUnit;
+  quantity: number;
+}
+
+export type ErpStationeryRequestStatus = 'pending' | 'issued' | 'rejected';
+
+export interface ErpStationeryRequest {
+  id: string;
+  request_no: number;
+  firmId: string;
+  staff_id: string;
+  staff_name: string;
+  status: ErpStationeryRequestStatus;
+  items: ErpStationeryRequestLine[];
+  created_at: string;
+  reviewed_at?: string;
+  reviewed_by_name?: string;
+  received_at?: string;
+  note?: string;
+}
+
+export interface ErpLeadCostTransaction {
+  id: string;
+  firmId: string;
+  transactionType: string;
+  amount: number;
+  platform: string;
+  campaign: string;
+  date: string;
+  paymentMethod: string;
+  reference: string;
+  createdAt: string;
+  recordedBy: string;
+}
+
+export interface ErpComplaint {
+  id: string;
+  firmId: string;
+  owner_id: string;
+  owner_name: string;
+  complaintNo: string;
+  date: string;
+  partyName: string;
+  phone: string;
+  place?: string;
+  sourceOrderId?: string;
+  sourceOrderNo?: string;
+  defectCategory: string;
+  defectIssue: string;
+  defectItems?: Array<{ category: string; issue: string }>;
+  affectedItems?: Array<{
+    itemName: string;
+    soldQty: number;
+    affectedQty: number;
+    unitPrice: number;
+    affectedAmount: number;
+  }>;
+  priority: 'Low' | 'Medium' | 'High' | 'Critical';
+  status: 'Open' | 'In Progress' | 'Resolved' | 'Closed';
+  resolutionAction?: string;
+  notes: string;
+  images?: string[];
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export const COMPLAINT_DEFECT_CATEGORIES: Array<{
+  category: string;
+  issues: string[];
+}> = [
+  {
+    category: 'Manufacturing Defect',
+    issues: [
+      'Welding problem',
+      'Wrong dimensions',
+      'Improper alignment',
+      'Shutter fitting problem',
+    ],
+  },
+  {
+    category: 'Material Defect',
+    issues: [
+      'Rusting',
+      'GI sheet damage',
+      'Material thickness issue',
+      'Surface damage',
+    ],
+  },
+  {
+    category: 'Hardware Defect',
+    issues: [
+      'Hinge failure',
+      'Lock failure',
+      'Handle damage',
+      'Accessories missing',
+    ],
+  },
+  {
+    category: 'Finishing Defect',
+    issues: [
+      'Paint peeling',
+      'Uneven painting',
+      'Scratches',
+      'Colour mismatch',
+    ],
+  },
+];
+
 export interface ErpState {
   activeFirmId: string;
   activeUserId: string;
@@ -384,9 +590,18 @@ export interface ErpState {
   ignoredOrderPurchaseIds?: string[];
   saleEntries: ErpSaleSubEntry[];
   taxInvoices?: ErpTaxInvoice[];
+  complaints?: ErpComplaint[];
   enquiries?: ErpEnquiry[];
   salesTargets?: ErpSalesTarget[];
   rewardClaims?: ErpRewardClaim[];
+  orderRewardApprovals?: Record<string, ErpOrderRewardApproval>;
+  stationeryItems?: ErpStationeryItem[];
+  stationeryRequests?: ErpStationeryRequest[];
+  stationeryDamageReports?: ErpStationeryDamageReport[];
+  stationeryCategories?: string[];
+  stationeryPurchases?: ErpStationeryPurchase[];
+  stationerySettings?: ErpStationerySettings;
+  leadCostTransactions?: ErpLeadCostTransaction[];
   notifications?: ErpNotification[];
   bankAccounts: ErpBankAccount[];
   cashBankTxs: ErpCashBankTx[];
@@ -422,6 +637,15 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<ErpUserRole, ErpRolePermissions> =
     canCreateOrders: true,
     canViewReports: true,
     canManageSettings: true,
+  },
+  Owner: {
+    canEditPrices: false,
+    canDeleteRecords: false,
+    canManageFirms: false,
+    canExportBackup: false,
+    canCreateOrders: true,
+    canViewReports: true,
+    canManageSettings: false,
   },
   Manager: {
     canEditPrices: true,
@@ -612,9 +836,33 @@ export const createDefaultErpState = (): ErpState => {
     users: [
       {
         id: adminId,
-        name: 'Owner / Admin',
-        username: 'admin',
+        name: 'Admin 1',
+        username: 'admin1',
         pin: '1234',
+        email: '',
+        phone: '',
+        role: 'Owner',
+        active: true,
+        permissions: { ...DEFAULT_ROLE_PERMISSIONS.Owner },
+        lastLogin: now,
+      },
+      {
+        id: 'user-owner-2',
+        name: 'Admin 2',
+        username: 'admin2',
+        pin: '2222',
+        email: '',
+        phone: '',
+        role: 'Owner',
+        active: true,
+        permissions: { ...DEFAULT_ROLE_PERMISSIONS.Owner },
+        lastLogin: now,
+      },
+      {
+        id: 'user-owner-3',
+        name: 'Admin 3',
+        username: 'admin3',
+        pin: '3333',
         email: '',
         phone: '',
         role: 'Admin',
@@ -631,7 +879,7 @@ export const createDefaultErpState = (): ErpState => {
       {
         id: `login-${Date.now()}`,
         userId: adminId,
-        userName: 'Owner / Admin',
+        userName: 'Admin 1',
         role: 'Admin',
         timestamp: now,
         device: typeof navigator !== 'undefined' ? navigator.platform || 'macOS Desktop' : 'Desktop',
@@ -642,7 +890,7 @@ export const createDefaultErpState = (): ErpState => {
       {
         id: `audit-${Date.now()}`,
         timestamp: now,
-        user: 'Owner / Admin',
+        user: 'Admin 1',
         role: 'Admin',
         module: 'ERP System',
         action: 'Initialized',
@@ -691,6 +939,71 @@ export const loadErpState = (): ErpState => {
                 ? '2222'
                 : '',
     }));
+    // One-time migration: rename default 'Owner / Admin' -> 'Admin 1' and seed Admin 2 & Admin 3 (Owner)
+    if (
+      !users.some((u) => u.role === 'Owner') &&
+      users.some((u) => u.id === 'user-admin-1' && u.name === 'Owner / Admin')
+    ) {
+      const nowIso = new Date().toISOString();
+      for (let i = 0; i < users.length; i += 1) {
+        if (users[i].id === 'user-admin-1' && users[i].name === 'Owner / Admin') {
+          users[i] = {
+            ...users[i],
+            name: 'Admin 1',
+            role: 'Owner',
+            permissions: { ...DEFAULT_ROLE_PERMISSIONS.Owner },
+          };
+        }
+      }
+      if (!users.some((u) => u.id === 'user-owner-2')) {
+        users.push({
+          id: 'user-owner-2',
+          name: 'Admin 2',
+          username: 'admin2',
+          pin: '2222',
+          email: '',
+          phone: '',
+          role: 'Owner',
+          active: true,
+          permissions: { ...DEFAULT_ROLE_PERMISSIONS.Owner },
+          lastLogin: nowIso,
+        });
+      }
+      if (!users.some((u) => u.id === 'user-owner-3')) {
+        users.push({
+          id: 'user-owner-3',
+          name: 'Admin 3',
+          username: 'admin3',
+          pin: '3333',
+          email: '',
+          phone: '',
+          role: 'Admin',
+          active: true,
+          permissions: { ...DEFAULT_ROLE_PERMISSIONS.Admin },
+          lastLogin: nowIso,
+        });
+      }
+    }
+    // One-time migration: swap Admin 1 (Admin -> Owner, matching Admin 2) and Admin 3 (Owner -> Admin)
+    const admin1User = users.find((u) => u.id === 'user-admin-1' && u.name === 'Admin 1');
+    const admin3User = users.find((u) => u.id === 'user-owner-3' && u.name === 'Admin 3');
+    if (admin1User?.role === 'Admin' && admin3User?.role === 'Owner') {
+      for (let i = 0; i < users.length; i += 1) {
+        if (users[i].id === 'user-admin-1') {
+          users[i] = {
+            ...users[i],
+            role: 'Owner',
+            permissions: { ...DEFAULT_ROLE_PERMISSIONS.Owner },
+          };
+        } else if (users[i].id === 'user-owner-3') {
+          users[i] = {
+            ...users[i],
+            role: 'Admin',
+            permissions: { ...DEFAULT_ROLE_PERMISSIONS.Admin },
+          };
+        }
+      }
+    }
     const activeUserId =
       parsed.activeUserId && users.some((u) => u.id === parsed.activeUserId)
         ? parsed.activeUserId
@@ -720,17 +1033,41 @@ export const loadErpState = (): ErpState => {
       settingsByFirm[activeFirmId] = createDefaultErpSettings();
     }
 
-    return {
+    return syncStationeryPurchasesToExpenses({
       activeFirmId,
       activeUserId,
       firms,
       firmRecordMap: parsed.firmRecordMap || {},
       parties: Array.isArray(parsed.parties) ? parsed.parties : fallback.parties,
       purchases: Array.isArray(parsed.purchases) ? parsed.purchases : [],
+      ignoredOrderPurchaseIds: Array.isArray(parsed.ignoredOrderPurchaseIds)
+        ? parsed.ignoredOrderPurchaseIds
+        : [],
       saleEntries: Array.isArray(parsed.saleEntries) ? parsed.saleEntries : [],
+      taxInvoices: Array.isArray(parsed.taxInvoices) ? parsed.taxInvoices : [],
+      complaints: Array.isArray(parsed.complaints) ? parsed.complaints : [],
       enquiries: Array.isArray(parsed.enquiries) ? parsed.enquiries : [],
       salesTargets: Array.isArray(parsed.salesTargets) ? parsed.salesTargets : [],
       rewardClaims: Array.isArray(parsed.rewardClaims) ? parsed.rewardClaims : [],
+      orderRewardApprovals:
+        parsed.orderRewardApprovals && typeof parsed.orderRewardApprovals === 'object'
+          ? parsed.orderRewardApprovals
+          : {},
+      stationeryItems: Array.isArray(parsed.stationeryItems) ? parsed.stationeryItems : [],
+      stationeryRequests: Array.isArray(parsed.stationeryRequests) ? parsed.stationeryRequests : [],
+      stationeryDamageReports: Array.isArray(parsed.stationeryDamageReports)
+        ? parsed.stationeryDamageReports
+        : [],
+      stationeryCategories: Array.isArray(parsed.stationeryCategories)
+        ? parsed.stationeryCategories
+        : ['Paper & Books', 'Writing & Pens', 'Filing & Folders', 'Desk Supplies', 'Packaging & Other'],
+      stationeryPurchases: Array.isArray(parsed.stationeryPurchases) ? parsed.stationeryPurchases : [],
+      leadCostTransactions: Array.isArray(parsed.leadCostTransactions) ? parsed.leadCostTransactions : [],
+      stationerySettings: {
+        storeTitle: parsed.stationerySettings?.storeTitle || 'Store Pro',
+        defaultMinStock: parsed.stationerySettings?.defaultMinStock ?? 5,
+        allowLowStockAlert: parsed.stationerySettings?.allowLowStockAlert ?? true,
+      },
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
       bankAccounts: Array.isArray(parsed.bankAccounts)
         ? parsed.bankAccounts
@@ -741,15 +1078,68 @@ export const loadErpState = (): ErpState => {
       loginHistory: Array.isArray(parsed.loginHistory) ? parsed.loginHistory : fallback.loginHistory,
       auditTrail: Array.isArray(parsed.auditTrail) ? parsed.auditTrail : fallback.auditTrail,
       settingsByFirm,
-    };
+    });
   } catch {
     return createDefaultErpState();
   }
 };
 
+export const syncStationeryPurchasesToExpenses = (state: ErpState): ErpState => {
+  const stationeryPurchases = state.stationeryPurchases || [];
+  const leadCosts = state.leadCostTransactions || [];
+  const nonAutoPurchases = (state.purchases || []).filter(
+    (p) => !p.id.startsWith('exp_st_') && !p.id.startsWith('exp_lc_')
+  );
+  const syncedExpenses: ErpPurchaseExpense[] = stationeryPurchases
+    .filter((sp) => sp.status !== 'draft' && (Number(sp.total_cost) || 0) > 0)
+    .map((sp) => ({
+      id: `exp_st_${sp.id}`,
+      firmId: sp.firmId || state.activeFirmId,
+      type: 'expense' as const,
+      partyName: sp.supplier || 'Local Stationery Supplier',
+      phone: '',
+      category: 'STATIONARY',
+      billNo: sp.bill_no || '-',
+      date: (sp.received_at || sp.purchased_at).slice(0, 10),
+      totalAmount: Number(sp.total_cost) || 0,
+      paidAmount: Number(sp.total_cost) || 0,
+      balanceDue: 0,
+      paymentMode: 'Cash',
+      paymentStatus: 'Paid' as const,
+      notes: `Stationery Purchase: ${sp.item_name} (${sp.quantity} ${sp.unit} @ ₹${sp.unit_cost})`,
+      createdAt: sp.purchased_at,
+    }));
+
+  const syncedLeadExpenses: ErpPurchaseExpense[] = leadCosts
+    .filter((lc) => (Number(lc.amount) || 0) > 0)
+    .map((lc) => ({
+      id: `exp_lc_${lc.id}`,
+      firmId: lc.firmId || state.activeFirmId,
+      type: 'expense' as const,
+      partyName: lc.platform || 'Meta Ads',
+      phone: '',
+      category: 'LEAD / AD SPEND',
+      billNo: lc.reference || '-',
+      date: lc.date || lc.createdAt.slice(0, 10),
+      totalAmount: Number(lc.amount) || 0,
+      paidAmount: Number(lc.amount) || 0,
+      balanceDue: 0,
+      paymentMode: lc.paymentMethod || 'UPI',
+      paymentStatus: 'Paid' as const,
+      notes: `${lc.transactionType}: ${lc.platform}${lc.campaign ? ` — ${lc.campaign}` : ''}`,
+      createdAt: lc.createdAt,
+    }));
+
+  return {
+    ...state,
+    purchases: [...syncedExpenses, ...syncedLeadExpenses, ...nonAutoPurchases],
+  };
+};
+
 export const saveErpState = (state: ErpState): void => {
   try {
-    localStorage.setItem(ERP_STORAGE_KEY, JSON.stringify(state));
+    const synced = syncStationeryPurchasesToExpenses(state);
+    localStorage.setItem(ERP_STORAGE_KEY, JSON.stringify(synced));
     window.dispatchEvent(new CustomEvent(ERP_UPDATE_EVENT));
   } catch (err) {
     console.warn('[ERP Store] Save failed:', err);
@@ -887,8 +1277,13 @@ export const resetErpTransactionsKeepSettings = (state: ErpState): ErpState => {
     taxInvoices: [],
     enquiries: [],
     rewardClaims: [],
+    orderRewardApprovals: {},
     notifications: [],
     cashBankTxs: [],
+    stationeryItems: [],
+    stationeryRequests: [],
+    stationeryDamageReports: [],
+    stationeryPurchases: [],
     bankAccounts: state.bankAccounts.map((b) => ({ ...b, openingBalance: 0 })),
     settingsByFirm: nextSettingsByFirm,
   };
@@ -897,7 +1292,7 @@ export const resetErpTransactionsKeepSettings = (state: ErpState): ErpState => {
     cleared,
     'System Reset',
     'Full Data Reset',
-    'Cleared all Estimations, Sale Orders, Purchases, Parties & Cash balances to ₹0.00 (kept Pricing, Company Logo & Settings).'
+    'Cleared all Estimations, Sale Orders, Purchases, Parties, Stationery Store & Cash balances to ₹0.00 (kept Pricing, Company Logo & Settings).'
   );
   saveErpState(withAudit);
   return withAudit;
@@ -1046,6 +1441,9 @@ export const logoutErpSession = (state: ErpState): ErpState => {
 
 export const isAdminUser = (user: ErpUser | null | undefined): boolean =>
   user?.role === 'Admin';
+
+export const isOwnerOrAdminUser = (user: ErpUser | null | undefined): boolean =>
+  user?.role === 'Admin' || user?.role === 'Owner';
 
 export const isSalesIsolatedUser = (user: ErpUser | null | undefined): boolean =>
   user?.role === 'Sales';
@@ -1283,39 +1681,39 @@ export const approveRewardClaimRequest = (
   const nextPurchases: ErpPurchaseExpense[] = existingExpense
     ? freshState.purchases
     : [
-        {
-          id: expenseId,
-          firmId: freshState.activeFirmId,
-          type: 'expense',
-          partyName: target.staff_name,
-          phone: '',
-          category: 'SALES STAFF REWARD',
-          billNo: target.id,
-          rewardClaimId: target.id,
-          date: nowIso.slice(0, 10),
-          totalAmount: target.claim_amount,
-          paidAmount: payStatus === 'Paid' ? target.claim_amount : 0,
-          balanceDue: payStatus === 'Paid' ? 0 : target.claim_amount,
-          paymentStatus: payStatus,
-          paymentMode: payMode,
-          notes: `Sales Staff Reward Claim (${target.id})${target.message ? ` • ${target.message}` : ''}${note ? ` • Note: ${note}` : ''}`,
-          createdAt: nowIso,
-        },
-        ...(freshState.purchases || []),
-      ];
+      {
+        id: expenseId,
+        firmId: freshState.activeFirmId,
+        type: 'expense',
+        partyName: target.staff_name,
+        phone: '',
+        category: 'SALES STAFF REWARD',
+        billNo: target.id,
+        rewardClaimId: target.id,
+        date: nowIso.slice(0, 10),
+        totalAmount: target.claim_amount,
+        paidAmount: payStatus === 'Paid' ? target.claim_amount : 0,
+        balanceDue: payStatus === 'Paid' ? 0 : target.claim_amount,
+        paymentStatus: payStatus,
+        paymentMode: payMode,
+        notes: `Sales Staff Reward Claim (${target.id})${target.message ? ` • ${target.message}` : ''}${note ? ` • Note: ${note}` : ''}`,
+        createdAt: nowIso,
+      },
+      ...(freshState.purchases || []),
+    ];
 
   const updatedClaims = (freshState.rewardClaims || []).map((c) =>
     c.id === target.id
       ? {
-          ...c,
-          status: 'APPROVED' as const,
-          reviewed_at: nowIso,
-          reviewed_by: authUser.id,
-          reviewed_by_name: authUser.name,
-          admin_note: note || `Approved (${payStatus} via ${payMode})`,
-          expense_id: expenseId,
-          payment_status: payStatus,
-        }
+        ...c,
+        status: 'APPROVED' as const,
+        reviewed_at: nowIso,
+        reviewed_by: authUser.id,
+        reviewed_by_name: authUser.name,
+        admin_note: note || `Approved (${payStatus} via ${payMode})`,
+        expense_id: expenseId,
+        payment_status: payStatus,
+      }
       : c
   );
 
@@ -1382,13 +1780,13 @@ export const rejectRewardClaimRequest = (
   const updatedClaims = (freshState.rewardClaims || []).map((c) =>
     c.id === target.id
       ? {
-          ...c,
-          status: 'REJECTED' as const,
-          reviewed_at: nowIso,
-          reviewed_by: authUser.id,
-          reviewed_by_name: authUser.name,
-          admin_note: cleanReason,
-        }
+        ...c,
+        status: 'REJECTED' as const,
+        reviewed_at: nowIso,
+        reviewed_by: authUser.id,
+        reviewed_by_name: authUser.name,
+        admin_note: cleanReason,
+      }
       : c
   );
 
@@ -1492,12 +1890,11 @@ export const syncSaleOrdersToPurchaseBills = (
     const orderDate = ord.orderDate || (ord.createdAt || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
     const partyName = `Order Base Cost — ${ord.client || 'Walk-in Client'}`;
     const saleTotal = Number(ord.grandTotal) || 0;
-    const notes = `Auto-linked Base Price from Sale Order ${ord.orderNo}${
-      ord.sourceEstNo ? ` (Est: ${ord.sourceEstNo})` : ''
-    } • Sale Total: ₹${saleTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+    const notes = `Auto-linked Base Price from Sale Order ${ord.orderNo}${ord.sourceEstNo ? ` (Est: ${ord.sourceEstNo})` : ''
+      } • Sale Total: ₹${saleTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
 
     const idx = existingPurchases.findIndex(
-      (p) => p.id === billId || (p.sourceOrderId && p.sourceOrderId === ord.id)
+      (p) => p.id === billId || (p.type === 'purchase' && p.sourceOrderId && p.sourceOrderId === ord.id)
     );
 
     if (idx === -1) {
@@ -1563,4 +1960,1391 @@ export const syncSaleOrdersToPurchaseBills = (
   };
   saveErpState(nextState);
   return { changed: true, nextState };
+};
+
+export const createAutoPurchaseReturnFromSaleReturn = (
+  state: ErpState,
+  saleReturn: ErpSaleSubEntry,
+  linkedOrder?: {
+    id: string;
+    orderNo?: string;
+    client?: string;
+    phone?: string;
+    grandTotal: number;
+    items?: Array<{
+      qty?: number;
+      price?: number;
+      basePrice?: number;
+      marginPct?: number;
+      marginAmount?: number;
+    }>;
+  }
+): ErpPurchaseExpense | null => {
+  if (!linkedOrder) return null;
+  const prId = `pr-${saleReturn.id}`;
+  if ((state.purchases || []).some((p) => p.id === prId || p.sourceReturnId === saleReturn.id)) {
+    return null;
+  }
+  const orderBaseTotal = computeOrderBasePrice(linkedOrder);
+  const orderGrandTotal = Number(linkedOrder.grandTotal) || 0;
+  const returnSaleAmt = Number(saleReturn.amount) || 0;
+  if (orderBaseTotal <= 0 || orderGrandTotal <= 0 || returnSaleAmt <= 0) return null;
+  const returnBaseCost = Number(
+    Math.min(orderBaseTotal, returnSaleAmt * (orderBaseTotal / orderGrandTotal)).toFixed(2)
+  );
+  if (returnBaseCost <= 0) return null;
+  return {
+    id: prId,
+    firmId: saleReturn.firmId || state.activeFirmId,
+    type: 'purchase_return',
+    partyName: `Order Base Return — ${linkedOrder.client || saleReturn.partyName || 'Walk-in Client'}`,
+    phone: linkedOrder.phone || saleReturn.phone || '',
+    category: 'Purchase Return (Auto from Sale Return)',
+    billNo: linkedOrder.orderNo
+      ? `PR-${linkedOrder.orderNo}`
+      : `PR-${saleReturn.refNo || 'RET'}`,
+    date: saleReturn.date || new Date().toISOString().slice(0, 10),
+    totalAmount: returnBaseCost,
+    paidAmount: returnBaseCost,
+    balanceDue: 0,
+    paymentMode: saleReturn.paymentMode || 'Cash',
+    paymentStatus: 'Paid',
+    sourceOrderId: linkedOrder.id,
+    sourceOrderNo: linkedOrder.orderNo || saleReturn.sourceOrderNo,
+    sourceReturnId: saleReturn.id,
+    notes: `Auto Purchase Return from Sale Return ${saleReturn.refNo} (${linkedOrder.orderNo || ''}) • Sale Return: ₹${returnSaleAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+    createdAt: new Date().toISOString(),
+  };
+};
+
+/**
+ * Admin-only: Approve a Sale Order's earned reward so it credits into the Sales Staff's
+ * Rewards Wallet (anti-manipulation gate).
+ */
+export const approveOrderReward = (
+  state: ErpState,
+  input: {
+    orderId: string;
+    orderNo: string;
+    staffId: string;
+    staffName: string;
+    rewardAmount: number;
+  }
+): { ok: boolean; error?: string; nextState: ErpState } => {
+  const authUser = getActiveUser(state);
+  if (!authUser || authUser.role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can approve order rewards.', nextState: state };
+  }
+  const freshState = loadErpState();
+  const existing = freshState.orderRewardApprovals?.[input.orderId];
+  if (existing) {
+    return {
+      ok: false,
+      error: `Order ${input.orderNo} reward is already ${existing.status.toLowerCase()} by ${existing.reviewedByName}.`,
+      nextState: freshState,
+    };
+  }
+  const nowIso = new Date().toISOString();
+  const approval: ErpOrderRewardApproval = {
+    orderId: input.orderId,
+    orderNo: input.orderNo,
+    staffId: input.staffId,
+    staffName: input.staffName,
+    rewardAmount: Number((Number(input.rewardAmount) || 0).toFixed(2)),
+    status: 'APPROVED',
+    reviewedBy: authUser.id,
+    reviewedByName: authUser.name,
+    reviewedAt: nowIso,
+  };
+  const staffNotif: ErpNotification = {
+    id: `notif-${Date.now()}-ord-rew-ok`,
+    firmId: freshState.activeFirmId,
+    recipientUserId: input.staffId,
+    title: `Order Reward Approved (${input.orderNo})`,
+    message: `Admin ${authUser.name} verified & approved ₹${approval.rewardAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} reward for Sale Order ${input.orderNo}. It is now available in your Rewards Wallet.`,
+    kind: 'success',
+    read: false,
+    createdAt: nowIso,
+  };
+  let next: ErpState = {
+    ...freshState,
+    orderRewardApprovals: {
+      ...(freshState.orderRewardApprovals || {}),
+      [input.orderId]: approval,
+    },
+    notifications: [staffNotif, ...(freshState.notifications || [])].slice(0, 100),
+  };
+  next = appendAuditLog(
+    next,
+    'Reward Approvals',
+    'Order Reward Approved',
+    `${input.orderNo} (${input.staffName}) — ₹${approval.rewardAmount.toFixed(2)}`
+  );
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+/**
+ * Admin-only: Reject a Sale Order's reward (e.g. suspected manipulation or cancelled/invalid margin).
+ */
+export const rejectOrderReward = (
+  state: ErpState,
+  input: {
+    orderId: string;
+    orderNo: string;
+    staffId: string;
+    staffName: string;
+    rewardAmount: number;
+    reason: string;
+  }
+): { ok: boolean; error?: string; nextState: ErpState } => {
+  const authUser = getActiveUser(state);
+  if (!authUser || authUser.role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can reject order rewards.', nextState: state };
+  }
+  const cleanReason = (input.reason || '').trim() || 'Rejected by Admin';
+  const freshState = loadErpState();
+  const existing = freshState.orderRewardApprovals?.[input.orderId];
+  if (existing) {
+    return {
+      ok: false,
+      error: `Order ${input.orderNo} reward is already ${existing.status.toLowerCase()} by ${existing.reviewedByName}.`,
+      nextState: freshState,
+    };
+  }
+  const nowIso = new Date().toISOString();
+  const rejection: ErpOrderRewardApproval = {
+    orderId: input.orderId,
+    orderNo: input.orderNo,
+    staffId: input.staffId,
+    staffName: input.staffName,
+    rewardAmount: Number((Number(input.rewardAmount) || 0).toFixed(2)),
+    status: 'REJECTED',
+    reviewedBy: authUser.id,
+    reviewedByName: authUser.name,
+    reviewedAt: nowIso,
+    note: cleanReason,
+  };
+  const staffNotif: ErpNotification = {
+    id: `notif-${Date.now()}-ord-rew-rej`,
+    firmId: freshState.activeFirmId,
+    recipientUserId: input.staffId,
+    title: `Order Reward Rejected (${input.orderNo})`,
+    message: `Admin ${authUser.name} rejected the ₹${rejection.rewardAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} reward for Sale Order ${input.orderNo}. Reason: ${cleanReason}`,
+    kind: 'error',
+    read: false,
+    createdAt: nowIso,
+  };
+  let next: ErpState = {
+    ...freshState,
+    orderRewardApprovals: {
+      ...(freshState.orderRewardApprovals || {}),
+      [input.orderId]: rejection,
+    },
+    notifications: [staffNotif, ...(freshState.notifications || [])].slice(0, 100),
+  };
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+/**
+ * Admin-only: Edit an already reviewed (APPROVED or REJECTED) order reward decision
+ * (e.g. switch Approved <-> Rejected or update rejection reason). Requires explicit Edit action.
+ */
+export const updateOrderRewardApproval = (
+  state: ErpState,
+  input: {
+    orderId: string;
+    orderNo: string;
+    staffId: string;
+    staffName: string;
+    rewardAmount: number;
+    status: 'APPROVED' | 'REJECTED';
+    reason?: string;
+  }
+): { ok: boolean; error?: string; nextState: ErpState } => {
+  const authUser = getActiveUser(state);
+  if (!authUser || authUser.role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can edit order reward approvals.', nextState: state };
+  }
+  const freshState = loadErpState();
+  const nowIso = new Date().toISOString();
+  const cleanReason = input.status === 'REJECTED' ? (input.reason || '').trim() || 'Updated by Admin' : undefined;
+  const updated: ErpOrderRewardApproval = {
+    orderId: input.orderId,
+    orderNo: input.orderNo,
+    staffId: input.staffId,
+    staffName: input.staffName,
+    rewardAmount: Number((Number(input.rewardAmount) || 0).toFixed(2)),
+    status: input.status,
+    reviewedBy: authUser.id,
+    reviewedByName: authUser.name,
+    reviewedAt: nowIso,
+    note: cleanReason,
+  };
+  const staffNotif: ErpNotification = {
+    id: `notif-${Date.now()}-ord-rew-edit`,
+    firmId: freshState.activeFirmId,
+    recipientUserId: input.staffId,
+    title: `Order Reward Updated (${input.orderNo})`,
+    message:
+      input.status === 'APPROVED'
+        ? `Admin ${authUser.name} updated Sale Order ${input.orderNo} reward to APPROVED (₹${updated.rewardAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}).`
+        : `Admin ${authUser.name} updated Sale Order ${input.orderNo} reward to REJECTED. Reason: ${cleanReason}`,
+    kind: input.status === 'APPROVED' ? 'success' : 'error',
+    read: false,
+    createdAt: nowIso,
+  };
+  let next: ErpState = {
+    ...freshState,
+    orderRewardApprovals: {
+      ...(freshState.orderRewardApprovals || {}),
+      [input.orderId]: updated,
+    },
+    notifications: [staffNotif, ...(freshState.notifications || [])].slice(0, 100),
+  };
+  next = appendAuditLog(
+    next,
+    'Reward Approvals',
+    'Order Reward Edited',
+    `${input.orderNo} (${input.staffName}) -> ${input.status}${cleanReason ? ` (${cleanReason})` : ''}`
+  );
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const addStationeryItem = (input: {
+  name: string;
+  item_code?: string;
+  category?: string;
+  unit: StationeryUnit;
+  purchase_price?: number;
+  stock: number;
+  minimum_stock: number;
+}): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  const cleanName = input.name.trim();
+  if (!cleanName) return { ok: false, error: 'Item name is required.' };
+  const stock = Math.max(0, Math.floor(Number(input.stock) || 0));
+  const minimum_stock = Math.max(0, Math.floor(Number(input.minimum_stock) || 0));
+  const purchasePrice = Math.max(0, Number(input.purchase_price) || 0);
+  const nowIso = new Date().toISOString();
+  const item: ErpStationeryItem = {
+    id: `st_item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    firmId: freshState.activeFirmId,
+    name: cleanName,
+    item_code: input.item_code?.trim() || undefined,
+    category: input.category?.trim() || 'Desk Supplies',
+    unit: input.unit,
+    purchase_price: purchasePrice,
+    stock,
+    minimum_stock,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  const autoOpeningPurchase: ErpStationeryPurchase | null =
+    stock > 0
+      ? {
+        id: `st_pur_open_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        firmId: freshState.activeFirmId,
+        item_id: item.id,
+        item_name: item.name,
+        unit: item.unit,
+        quantity: stock,
+        unit_cost: purchasePrice,
+        total_cost: stock * purchasePrice,
+        supplier: 'Opening Stock',
+        bill_no: `OPEN-${String(Date.now()).slice(-6)}`,
+        status: 'received',
+        stock_applied: true,
+        purchased_at: nowIso,
+        received_at: nowIso,
+        recorded_by: getActiveUser(freshState).name,
+      }
+      : null;
+  let next: ErpState = {
+    ...freshState,
+    stationeryItems: [...(freshState.stationeryItems || []), item],
+    stationeryPurchases: autoOpeningPurchase
+      ? [autoOpeningPurchase, ...(freshState.stationeryPurchases || [])]
+      : freshState.stationeryPurchases || [],
+  };
+  next = appendAuditLog(next, 'Stationery Store', 'Add Item', `${cleanName} [${item.category}] (${stock} ${input.unit})`);
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const updateStationeryItemStock = (
+  itemId: string,
+  newStock: number
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  const authUser = getActiveUser(freshState);
+  const stock = Math.max(0, Math.floor(Number(newStock) || 0));
+  const nowIso = new Date().toISOString();
+  const target = (freshState.stationeryItems || []).find((i) => i.id === itemId);
+  if (!target) return { ok: false, error: 'Stationery item not found.' };
+
+  const addedQty = stock - target.stock;
+  const unitCost = Math.max(0, Number(target.purchase_price) || 0);
+  const autoPurchase: ErpStationeryPurchase | null =
+    addedQty > 0
+      ? {
+        id: `st_pur_stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        firmId: freshState.activeFirmId,
+        item_id: target.id,
+        item_name: target.name,
+        unit: target.unit,
+        quantity: addedQty,
+        unit_cost: unitCost,
+        total_cost: addedQty * unitCost,
+        supplier: 'Stock Update',
+        bill_no: `STK-${String(Date.now()).slice(-6)}`,
+        status: 'received',
+        stock_applied: true,
+        purchased_at: nowIso,
+        received_at: nowIso,
+        recorded_by: authUser.name,
+      }
+      : null;
+
+  let next: ErpState = {
+    ...freshState,
+    stationeryItems: (freshState.stationeryItems || []).map((i) =>
+      i.id === itemId ? { ...i, stock, updatedAt: nowIso } : i
+    ),
+    stationeryPurchases: autoPurchase
+      ? [autoPurchase, ...(freshState.stationeryPurchases || [])]
+      : freshState.stationeryPurchases || [],
+  };
+  next = appendAuditLog(
+    next,
+    'Stationery Store',
+    'Update Stock',
+    `${target.name}: ${target.stock} -> ${stock} ${target.unit}${autoPurchase ? ` (Auto-recorded ${autoPurchase.bill_no})` : ''}`
+  );
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const submitStationeryRequest = (input: {
+  lines: Array<{ item_id: string; quantity: number }>;
+  note?: string;
+}): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  const activeUser = getActiveUser(freshState);
+  const storeItems = freshState.stationeryItems || [];
+
+  if (!input.lines.length) {
+    return { ok: false, error: 'Please select at least one item.' };
+  }
+
+  const resolvedLines: ErpStationeryRequestLine[] = [];
+  for (const line of input.lines) {
+    const qty = Number(line.quantity);
+    if (!Number.isInteger(qty) || qty <= 0) {
+      return { ok: false, error: 'Enter valid whole-number quantities.' };
+    }
+    const found = storeItems.find((i) => i.id === line.item_id);
+    if (!found) {
+      return { ok: false, error: 'Selected stationery item was not found.' };
+    }
+    const usable = Math.max(0, found.stock - (found.damage_pending || 0));
+    if (qty > usable) {
+      return {
+        ok: false,
+        error: `Not enough usable stock: ${found.name} (Usable: ${usable}${found.damage_pending ? `, ${found.damage_pending} Damage Pending` : ''})`,
+      };
+    }
+    resolvedLines.push({
+      item_id: found.id,
+      item_name: found.name,
+      unit: found.unit,
+      quantity: qty,
+    });
+  }
+
+  const existingReqs = freshState.stationeryRequests || [];
+  const nextNo = existingReqs.reduce((max, r) => Math.max(max, r.request_no || 0), 0) + 1;
+  const nowIso = new Date().toISOString();
+
+  const request: ErpStationeryRequest = {
+    id: `st_req_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    request_no: nextNo,
+    firmId: freshState.activeFirmId,
+    staff_id: activeUser.id,
+    staff_name: activeUser.name,
+    status: 'pending',
+    items: resolvedLines,
+    created_at: nowIso,
+    note: input.note?.trim() || undefined,
+  };
+
+  const adminNotif: ErpNotification = {
+    id: `notif_st_req_${Date.now()}`,
+    firmId: freshState.activeFirmId,
+    recipientUserId: 'ADMIN_ALL',
+    title: `New Stationery Request #${nextNo}`,
+    message: `${activeUser.name} requested ${resolvedLines.map((l) => `${l.item_name} (${l.quantity} ${l.unit})`).join(', ')}.`,
+    kind: 'info',
+    read: false,
+    createdAt: nowIso,
+  };
+
+  let next: ErpState = {
+    ...freshState,
+    stationeryRequests: [request, ...existingReqs],
+    notifications: [adminNotif, ...(freshState.notifications || [])].slice(0, 100),
+  };
+  next = appendAuditLog(next, 'Stationery Store', 'Submit Request', `Request #${nextNo} by ${activeUser.name}`);
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const issueStationeryRequest = (
+  requestId: string
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  const authUser = getActiveUser(freshState);
+  if (authUser.role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can approve and issue stationery requests.' };
+  }
+
+  const reqs = freshState.stationeryRequests || [];
+  const target = reqs.find((r) => r.id === requestId);
+  if (!target) return { ok: false, error: 'Request not found.' };
+  if (target.status !== 'pending') {
+    return { ok: false, error: `Request #${target.request_no} is already ${target.status}.` };
+  }
+
+  const storeItems = [...(freshState.stationeryItems || [])];
+  for (const line of target.items) {
+    const idx = storeItems.findIndex((i) => i.id === line.item_id);
+    if (idx === -1) {
+      return { ok: false, error: `Item "${line.item_name}" no longer exists.` };
+    }
+    const usable = Math.max(0, storeItems[idx].stock - (storeItems[idx].damage_pending || 0));
+    if (usable < line.quantity) {
+      return {
+        ok: false,
+        error: `Insufficient usable stock for ${storeItems[idx].name} (Usable: ${usable}, Requested: ${line.quantity}).`,
+      };
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  for (const line of target.items) {
+    const idx = storeItems.findIndex((i) => i.id === line.item_id);
+    storeItems[idx] = {
+      ...storeItems[idx],
+      stock: storeItems[idx].stock - line.quantity,
+      updatedAt: nowIso,
+    };
+  }
+
+  const updatedReqs = reqs.map((r) =>
+    r.id === requestId
+      ? { ...r, status: 'issued' as const, reviewed_at: nowIso, reviewed_by_name: authUser.name }
+      : r
+  );
+
+  const staffNotif: ErpNotification = {
+    id: `notif_st_issue_${Date.now()}`,
+    firmId: freshState.activeFirmId,
+    recipientUserId: target.staff_id,
+    title: `Stationery Request #${target.request_no} Issued`,
+    message: `Admin ${authUser.name} approved and issued your stationery request.`,
+    kind: 'success',
+    read: false,
+    createdAt: nowIso,
+  };
+
+  let next: ErpState = {
+    ...freshState,
+    stationeryItems: storeItems,
+    stationeryRequests: updatedReqs,
+    notifications: [staffNotif, ...(freshState.notifications || [])].slice(0, 100),
+  };
+  next = appendAuditLog(next, 'Stationery Store', 'Issue Request', `Request #${target.request_no} issued to ${target.staff_name}`);
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const rejectStationeryRequest = (
+  requestId: string
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  const authUser = getActiveUser(freshState);
+  if (authUser.role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can reject stationery requests.' };
+  }
+
+  const reqs = freshState.stationeryRequests || [];
+  const target = reqs.find((r) => r.id === requestId);
+  if (!target) return { ok: false, error: 'Request not found.' };
+  if (target.status !== 'pending') {
+    return { ok: false, error: `Request #${target.request_no} is already ${target.status}.` };
+  }
+
+  const nowIso = new Date().toISOString();
+  const updatedReqs = reqs.map((r) =>
+    r.id === requestId
+      ? { ...r, status: 'rejected' as const, reviewed_at: nowIso, reviewed_by_name: authUser.name }
+      : r
+  );
+
+  const staffNotif: ErpNotification = {
+    id: `notif_st_rej_${Date.now()}`,
+    firmId: freshState.activeFirmId,
+    recipientUserId: target.staff_id,
+    title: `Stationery Request #${target.request_no} Rejected`,
+    message: `Admin ${authUser.name} rejected your stationery request.`,
+    kind: 'error',
+    read: false,
+    createdAt: nowIso,
+  };
+
+  let next: ErpState = {
+    ...freshState,
+    stationeryRequests: updatedReqs,
+    notifications: [staffNotif, ...(freshState.notifications || [])].slice(0, 100),
+  };
+  next = appendAuditLog(next, 'Stationery Store', 'Reject Request', `Request #${target.request_no} (${target.staff_name}) rejected`);
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const addStationeryCategory = (
+  categoryName: string
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  const clean = categoryName.trim();
+  if (!clean) return { ok: false, error: 'Category name is required.' };
+  const existing = freshState.stationeryCategories || [];
+  if (existing.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+    return { ok: false, error: 'Category already exists.' };
+  }
+  let next: ErpState = {
+    ...freshState,
+    stationeryCategories: [...existing, clean],
+  };
+  next = appendAuditLog(next, 'Stationery Store', 'Add Category', clean);
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const recordStationeryPurchase = (input: {
+  item_id: string;
+  quantity: number;
+  unit_cost: number;
+  supplier: string;
+  bill_no?: string;
+  status?: StationeryPurchaseStatus;
+}): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  if (getActiveUser(freshState).role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can record purchases.' };
+  }
+  const authUser = getActiveUser(freshState);
+  const cleanBillNo = (input.bill_no || '').trim();
+  const qty = Math.floor(Number(input.quantity) || 0);
+  const unitCost = Math.max(0, Number(input.unit_cost) || 0);
+  if (qty <= 0) return { ok: false, error: 'Purchase quantity must be greater than 0.' };
+  const target = (freshState.stationeryItems || []).find((i) => i.id === input.item_id);
+  if (!target) {
+    return { ok: false, error: 'Selected item not found in Master Catalogue (Items & Categories).' };
+  }
+
+  const status: StationeryPurchaseStatus = input.status || 'received';
+  const isReceived = status === 'received';
+  const nowIso = new Date().toISOString();
+  const purchase: ErpStationeryPurchase = {
+    id: `st_pur_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    firmId: freshState.activeFirmId,
+    item_id: target.id,
+    item_name: target.name,
+    unit: target.unit,
+    quantity: qty,
+    unit_cost: unitCost,
+    total_cost: qty * unitCost,
+    supplier: input.supplier.trim() || 'Local Stationery Supplier',
+    bill_no: cleanBillNo,
+    status,
+    stock_applied: isReceived,
+    purchased_at: nowIso,
+    received_at: isReceived ? nowIso : undefined,
+    recorded_by: authUser.name,
+  };
+
+  let next: ErpState = {
+    ...freshState,
+    stationeryItems: isReceived
+      ? (freshState.stationeryItems || []).map((i) =>
+        i.id === target.id ? { ...i, stock: i.stock + qty, updatedAt: nowIso } : i
+      )
+      : freshState.stationeryItems || [],
+    stationeryPurchases: [purchase, ...(freshState.stationeryPurchases || [])],
+  };
+  next = appendAuditLog(
+    next,
+    'Stationery Store',
+    isReceived ? 'Purchase Received' : 'Draft Purchase Saved',
+    `Inv #${cleanBillNo} · ${target.name} (${qty} ${target.unit}) from ${purchase.supplier}`
+  );
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const receiveStationeryPurchase = (
+  purchaseId: string
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  if (getActiveUser(freshState).role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can mark purchases as received.' };
+  }
+  const existing = (freshState.stationeryPurchases || []).find((p) => p.id === purchaseId);
+  if (!existing) return { ok: false, error: 'Purchase record not found.' };
+
+  // Rule 7: The same purchase cannot increase stock twice.
+  if (existing.status === 'received' || existing.stock_applied === true) {
+    return { ok: false, error: 'Stock already applied for this purchase. Cannot increase stock twice.' };
+  }
+
+  const targetItem = (freshState.stationeryItems || []).find((i) => i.id === existing.item_id);
+  if (!targetItem) {
+    return { ok: false, error: 'Linked Master Catalogue item no longer exists.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  let next: ErpState = {
+    ...freshState,
+    stationeryItems: (freshState.stationeryItems || []).map((item) =>
+      item.id === existing.item_id
+        ? { ...item, stock: item.stock + existing.quantity, updatedAt: nowIso }
+        : item
+    ),
+    stationeryPurchases: (freshState.stationeryPurchases || []).map((p) =>
+      p.id === purchaseId
+        ? { ...p, status: 'received', stock_applied: true, received_at: nowIso }
+        : p
+    ),
+  };
+  next = appendAuditLog(
+    next,
+    'Stationery Store',
+    'Purchase Received',
+    `Inv #${existing.bill_no || '-'} · +${existing.quantity} ${existing.unit} ${existing.item_name}`
+  );
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const updateStationerySettings = (
+  patch: Partial<ErpStationerySettings>
+): { ok: boolean; nextState: ErpState } => {
+  const freshState = loadErpState();
+  const current: ErpStationerySettings = {
+    storeTitle: freshState.stationerySettings?.storeTitle || 'Store Pro',
+    defaultMinStock: freshState.stationerySettings?.defaultMinStock ?? 5,
+    allowLowStockAlert: freshState.stationerySettings?.allowLowStockAlert ?? true,
+  };
+  let next: ErpState = {
+    ...freshState,
+    stationerySettings: { ...current, ...patch },
+  };
+  next = appendAuditLog(next, 'Stationery Store', 'Update Settings', JSON.stringify(patch));
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const confirmStationeryReceived = (
+  requestId: string
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  const activeUser = getActiveUser(freshState);
+  const reqs = freshState.stationeryRequests || [];
+  const target = reqs.find((r) => r.id === requestId);
+  if (!target) return { ok: false, error: 'Request not found.' };
+  if (target.status !== 'issued') {
+    return { ok: false, error: 'Only issued requests can be confirmed as received.' };
+  }
+  if (target.received_at) {
+    return { ok: false, error: 'Already confirmed as received.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const updatedReqs = reqs.map((r) =>
+    r.id === requestId ? { ...r, received_at: nowIso } : r
+  );
+
+  const adminNotif: ErpNotification = {
+    id: `notif_st_recv_${Date.now()}`,
+    firmId: freshState.activeFirmId,
+    recipientUserId: 'ADMIN_ALL',
+    title: `Stationery Request #${target.request_no} Collected`,
+    message: `${activeUser.name} confirmed receiving Request #${target.request_no}.`,
+    kind: 'success',
+    read: false,
+    createdAt: nowIso,
+  };
+
+  let next: ErpState = {
+    ...freshState,
+    stationeryRequests: updatedReqs,
+    notifications: [adminNotif, ...(freshState.notifications || [])].slice(0, 100),
+  };
+  next = appendAuditLog(
+    next,
+    'Stationery Store',
+    'Confirm Received',
+    `Request #${target.request_no} collected by ${activeUser.name}`
+  );
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const renameStationeryCategory = (
+  oldName: string,
+  newName: string
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  if (getActiveUser(freshState).role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can edit categories.' };
+  }
+  const cleanNew = newName.trim();
+  if (!cleanNew) return { ok: false, error: 'Category name is required.' };
+  const existing = freshState.stationeryCategories || [
+    'Paper & Books',
+    'Writing & Pens',
+    'Filing & Folders',
+    'Desk Supplies',
+    'Packaging & Other',
+  ];
+  if (
+    oldName.toLowerCase() !== cleanNew.toLowerCase() &&
+    existing.some((c) => c.toLowerCase() === cleanNew.toLowerCase())
+  ) {
+    return { ok: false, error: 'Category name already exists.' };
+  }
+
+  let next: ErpState = {
+    ...freshState,
+    stationeryCategories: existing.map((c) => (c === oldName ? cleanNew : c)),
+    stationeryItems: (freshState.stationeryItems || []).map((item) =>
+      (item.category || 'Desk Supplies') === oldName ? { ...item, category: cleanNew } : item
+    ),
+  };
+  next = appendAuditLog(next, 'Stationery Store', 'Rename Category', `${oldName} -> ${cleanNew}`);
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const deleteStationeryCategory = (
+  categoryName: string
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  if (getActiveUser(freshState).role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can delete categories.' };
+  }
+  const existing = freshState.stationeryCategories || [];
+  if (existing.length <= 1) {
+    return { ok: false, error: 'At least one category must remain.' };
+  }
+  const remaining = existing.filter((c) => c !== categoryName);
+  const fallbackCat = remaining[0] || 'Desk Supplies';
+  let next: ErpState = {
+    ...freshState,
+    stationeryCategories: remaining,
+    stationeryItems: (freshState.stationeryItems || []).map((item) =>
+      (item.category || 'Desk Supplies') === categoryName ? { ...item, category: fallbackCat } : item
+    ),
+  };
+  next = appendAuditLog(next, 'Stationery Store', 'Delete Category', categoryName);
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const updateStationeryItem = (
+  itemId: string,
+  patch: {
+    name: string;
+    item_code?: string;
+    category: string;
+    unit: StationeryUnit;
+    purchase_price?: number;
+    minimum_stock: number;
+  }
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  if (getActiveUser(freshState).role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can edit items.' };
+  }
+  const cleanName = patch.name.trim();
+  if (!cleanName) return { ok: false, error: 'Item name is required.' };
+  const nowIso = new Date().toISOString();
+  let next: ErpState = {
+    ...freshState,
+    stationeryItems: (freshState.stationeryItems || []).map((item) =>
+      item.id === itemId
+        ? {
+          ...item,
+          name: cleanName,
+          item_code: patch.item_code !== undefined ? patch.item_code.trim() || undefined : item.item_code,
+          category: patch.category,
+          unit: patch.unit,
+          purchase_price:
+            patch.purchase_price !== undefined
+              ? Math.max(0, Number(patch.purchase_price) || 0)
+              : item.purchase_price,
+          minimum_stock: Math.max(0, Math.floor(Number(patch.minimum_stock) || 0)),
+          updatedAt: nowIso,
+        }
+        : item
+    ),
+  };
+  next = appendAuditLog(next, 'Stationery Store', 'Edit Item', `${cleanName} [${patch.category}]`);
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const deleteStationeryItem = (
+  itemId: string
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  if (getActiveUser(freshState).role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can delete items.' };
+  }
+  const target = (freshState.stationeryItems || []).find((i) => i.id === itemId);
+  if (!target) return { ok: false, error: 'Item not found.' };
+  let next: ErpState = {
+    ...freshState,
+    stationeryItems: (freshState.stationeryItems || []).filter((i) => i.id !== itemId),
+  };
+  next = appendAuditLog(next, 'Stationery Store', 'Delete Item', target.name);
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const updateStationeryPurchase = (
+  purchaseId: string,
+  patch: { item_id: string; quantity: number; unit_cost: number; supplier: string; bill_no?: string }
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  if (getActiveUser(freshState).role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can edit purchases.' };
+  }
+  const existing = (freshState.stationeryPurchases || []).find((p) => p.id === purchaseId);
+  if (!existing) return { ok: false, error: 'Purchase record not found.' };
+
+  const cleanBillNo = patch.bill_no !== undefined ? patch.bill_no.trim() : existing.bill_no;
+
+  const newQty = Math.floor(Number(patch.quantity) || 0);
+  const newUnitCost = Math.max(0, Number(patch.unit_cost) || 0);
+  if (newQty <= 0) return { ok: false, error: 'Quantity must be greater than 0.' };
+
+  const newItem = (freshState.stationeryItems || []).find((i) => i.id === patch.item_id);
+  if (!newItem) return { ok: false, error: 'Selected stationery item not found in Master Catalogue.' };
+
+  const wasStockApplied = existing.status !== 'draft' && existing.stock_applied !== false;
+  const nowIso = new Date().toISOString();
+  const updatedItems = wasStockApplied
+    ? (freshState.stationeryItems || []).map((item) => {
+      let stock = item.stock;
+      if (item.id === existing.item_id) {
+        stock = Math.max(0, stock - existing.quantity);
+      }
+      if (item.id === newItem.id) {
+        stock = stock + newQty;
+      }
+      return item.id === existing.item_id || item.id === newItem.id
+        ? { ...item, stock, updatedAt: nowIso }
+        : item;
+    })
+    : freshState.stationeryItems || [];
+
+  const updatedPurchase: ErpStationeryPurchase = {
+    ...existing,
+    item_id: newItem.id,
+    item_name: newItem.name,
+    unit: newItem.unit,
+    quantity: newQty,
+    unit_cost: newUnitCost,
+    total_cost: newQty * newUnitCost,
+    supplier: patch.supplier.trim() || 'Local Stationery Supplier',
+    bill_no: cleanBillNo,
+  };
+
+  let next: ErpState = {
+    ...freshState,
+    stationeryItems: updatedItems,
+    stationeryPurchases: (freshState.stationeryPurchases || []).map((p) =>
+      p.id === purchaseId ? updatedPurchase : p
+    ),
+  };
+  next = appendAuditLog(
+    next,
+    'Stationery Store',
+    'Edit Purchase',
+    `Inv #${cleanBillNo} · ${newItem.name} (${newQty} ${newItem.unit}, ₹${updatedPurchase.total_cost.toLocaleString('en-IN')})`
+  );
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const deleteStationeryPurchase = (
+  purchaseId: string
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  if (getActiveUser(freshState).role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can delete purchases.' };
+  }
+  const existing = (freshState.stationeryPurchases || []).find((p) => p.id === purchaseId);
+  if (!existing) return { ok: false, error: 'Purchase record not found.' };
+
+  const wasStockApplied = existing.status !== 'draft' && existing.stock_applied !== false;
+  const nowIso = new Date().toISOString();
+  const updatedItems = wasStockApplied
+    ? (freshState.stationeryItems || []).map((item) =>
+      item.id === existing.item_id
+        ? { ...item, stock: Math.max(0, item.stock - existing.quantity), updatedAt: nowIso }
+        : item
+    )
+    : freshState.stationeryItems || [];
+
+  let next: ErpState = {
+    ...freshState,
+    stationeryItems: updatedItems,
+    stationeryPurchases: (freshState.stationeryPurchases || []).filter((p) => p.id !== purchaseId),
+  };
+  next = appendAuditLog(
+    next,
+    'Stationery Store',
+    'Delete Purchase',
+    `${existing.item_name} (-${existing.quantity} ${existing.unit})`
+  );
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const getUsableStationeryStock = (item: Pick<ErpStationeryItem, 'stock' | 'damage_pending'>): number =>
+  Math.max(0, (item.stock || 0) - (item.damage_pending || 0));
+
+export const submitStationeryDamageReport = (input: {
+  item_id: string;
+  quantity: number;
+  reported_date?: string;
+  note?: string;
+  photo_data_url?: string;
+}): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  const activeUser = getActiveUser(freshState);
+  const qty = Math.floor(Number(input.quantity) || 0);
+  if (qty <= 0) return { ok: false, error: 'Damaged quantity must be greater than 0.' };
+
+  const target = (freshState.stationeryItems || []).find((i) => i.id === input.item_id);
+  if (!target) return { ok: false, error: 'Selected stationery item not found.' };
+
+  const usable = getUsableStationeryStock(target);
+  if (qty > usable) {
+    return {
+      ok: false,
+      error: `Cannot report ${qty} ${target.unit} damaged — only ${usable} ${target.unit} usable stock available.`,
+    };
+  }
+
+  const existingReports = freshState.stationeryDamageReports || [];
+  const nextNo = existingReports.reduce((max, r) => Math.max(max, r.report_no || 0), 0) + 1;
+  const nowIso = new Date().toISOString();
+  const reportedDate = input.reported_date ? new Date(input.reported_date).toISOString() : nowIso;
+
+  const report: ErpStationeryDamageReport = {
+    id: `st_dmg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    report_no: nextNo,
+    firmId: freshState.activeFirmId,
+    item_id: target.id,
+    item_name: target.name,
+    unit: target.unit,
+    reported_qty: qty,
+    confirmed_damaged_qty: 0,
+    usable_returned_qty: 0,
+    reported_date: reportedDate,
+    reported_by_id: activeUser.id,
+    reported_by_name: activeUser.name,
+    status: 'pending',
+    note: input.note?.trim() || undefined,
+    photo_data_url: input.photo_data_url || undefined,
+  };
+
+  const adminNotif: ErpNotification = {
+    id: `notif_st_dmg_${Date.now()}`,
+    firmId: freshState.activeFirmId,
+    recipientUserId: 'ADMIN_ALL',
+    title: `Damage Report #${nextNo}`,
+    message: `${activeUser.name} reported ${qty} ${target.unit} of ${target.name} as damaged (Pending verification).`,
+    kind: 'warning',
+    read: false,
+    createdAt: nowIso,
+  };
+
+  let next: ErpState = {
+    ...freshState,
+    stationeryItems: (freshState.stationeryItems || []).map((i) =>
+      i.id === target.id
+        ? { ...i, damage_pending: (i.damage_pending || 0) + qty, updatedAt: nowIso }
+        : i
+    ),
+    stationeryDamageReports: [report, ...existingReports],
+    notifications: [adminNotif, ...(freshState.notifications || [])].slice(0, 100),
+  };
+  next = appendAuditLog(
+    next,
+    'Stationery Store',
+    'Damage Reported',
+    `Report #${nextNo} · ${qty} ${target.unit} ${target.name} (Damage Pending)`
+  );
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const verifyStationeryDamageReport = (
+  reportId: string,
+  input: {
+    decision: 'confirm_damaged' | 'usable' | 'reject';
+    confirmed_damaged_qty?: number;
+    rejection_reason?: string;
+  }
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  const authUser = getActiveUser(freshState);
+  if (authUser.role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can verify damage reports.' };
+  }
+
+  const reports = freshState.stationeryDamageReports || [];
+  const target = reports.find((r) => r.id === reportId);
+  if (!target) return { ok: false, error: 'Damage report not found.' };
+  if (target.status !== 'pending') {
+    return { ok: false, error: `Damage Report #${target.report_no} is already ${target.status}.` };
+  }
+
+  let confirmedDamaged = 0;
+  let nextStatus: ErpStationeryDamageStatus = 'approved';
+
+  if (input.decision === 'confirm_damaged') {
+    confirmedDamaged = Math.floor(Number(input.confirmed_damaged_qty) ?? target.reported_qty);
+    if (confirmedDamaged < 0 || confirmedDamaged > target.reported_qty) {
+      return {
+        ok: false,
+        error: `Confirmed damaged quantity must be between 0 and ${target.reported_qty}.`,
+      };
+    }
+    nextStatus = confirmedDamaged === 0 ? 'usable' : 'approved';
+  } else if (input.decision === 'usable') {
+    confirmedDamaged = 0;
+    nextStatus = 'usable';
+  } else {
+    confirmedDamaged = 0;
+    nextStatus = 'rejected';
+  }
+
+  const usableReturned = target.reported_qty - confirmedDamaged;
+  const nowIso = new Date().toISOString();
+
+  const updatedItems = (freshState.stationeryItems || []).map((item) => {
+    if (item.id !== target.item_id) return item;
+    return {
+      ...item,
+      damage_pending: Math.max(0, (item.damage_pending || 0) - target.reported_qty),
+      stock: Math.max(0, item.stock - confirmedDamaged),
+      updatedAt: nowIso,
+    };
+  });
+
+  const updatedReports = reports.map((r) =>
+    r.id === reportId
+      ? {
+        ...r,
+        status: nextStatus,
+        confirmed_damaged_qty: confirmedDamaged,
+        usable_returned_qty: usableReturned,
+        verified_date: nowIso,
+        verified_by_name: authUser.name,
+        rejection_reason: input.rejection_reason?.trim() || undefined,
+      }
+      : r
+  );
+
+  const staffNotif: ErpNotification = {
+    id: `notif_st_dmg_ver_${Date.now()}`,
+    firmId: freshState.activeFirmId,
+    recipientUserId: target.reported_by_id,
+    title: `Damage Report #${target.report_no} Verified`,
+    message:
+      nextStatus === 'rejected'
+        ? `Admin ${authUser.name} rejected Damage Report #${target.report_no}.`
+        : `Report #${target.report_no}: ${confirmedDamaged} ${target.unit} confirmed damaged, ${usableReturned} ${target.unit} returned to usable stock.`,
+    kind: nextStatus === 'rejected' ? 'error' : 'info',
+    read: false,
+    createdAt: nowIso,
+  };
+
+  let next: ErpState = {
+    ...freshState,
+    stationeryItems: updatedItems,
+    stationeryDamageReports: updatedReports,
+    notifications: [staffNotif, ...(freshState.notifications || [])].slice(0, 100),
+  };
+  next = appendAuditLog(
+    next,
+    'Stationery Store',
+    'Damage Verified',
+    `Report #${target.report_no} (${target.item_name}) -> ${nextStatus}: ${confirmedDamaged} damaged, ${usableReturned} usable`
+  );
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const addLeadCostTransaction = (input: {
+  transactionType: string;
+  amount: number;
+  platform: string;
+  campaign: string;
+  date: string;
+  paymentMethod: string;
+  reference: string;
+}): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  const authUser = getActiveUser(freshState);
+  const amount = Math.max(0, Number(input.amount) || 0);
+  if (amount <= 0) return { ok: false, error: 'Amount must be greater than 0.' };
+
+  const nowIso = new Date().toISOString();
+  const tx: ErpLeadCostTransaction = {
+    id: `lc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    firmId: freshState.activeFirmId,
+    transactionType: input.transactionType.trim() || 'Ad Spend',
+    amount,
+    platform: input.platform.trim() || 'Meta Ads',
+    campaign: input.campaign.trim(),
+    date: input.date || nowIso.slice(0, 10),
+    paymentMethod: input.paymentMethod.trim() || 'UPI',
+    reference: input.reference.trim(),
+    createdAt: nowIso,
+    recordedBy: authUser.name,
+  };
+
+  let next: ErpState = {
+    ...freshState,
+    leadCostTransactions: [tx, ...(freshState.leadCostTransactions || [])],
+  };
+  next = appendAuditLog(
+    next,
+    'Lead Distribution',
+    'Add Lead Cost',
+    `${tx.platform}${tx.campaign ? ` (${tx.campaign})` : ''} — ₹${amount.toLocaleString('en-IN')}`
+  );
+  next = syncStationeryPurchasesToExpenses(next);
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const deleteLeadCostTransaction = (
+  txId: string
+): { ok: boolean; error?: string; nextState?: ErpState } => {
+  const freshState = loadErpState();
+  const target = (freshState.leadCostTransactions || []).find((t) => t.id === txId);
+  if (!target) return { ok: false, error: 'Transaction not found.' };
+
+  let next: ErpState = {
+    ...freshState,
+    leadCostTransactions: (freshState.leadCostTransactions || []).filter((t) => t.id !== txId),
+  };
+  next = appendAuditLog(
+    next,
+    'Lead Distribution',
+    'Delete Lead Cost',
+    `${target.platform} — ₹${target.amount.toLocaleString('en-IN')}`
+  );
+  next = syncStationeryPurchasesToExpenses(next);
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const factoryResetStationeryStore = (): {
+  ok: boolean;
+  error?: string;
+  nextState?: ErpState;
+} => {
+  const freshState = loadErpState();
+  if (getActiveUser(freshState).role !== 'Admin') {
+    return { ok: false, error: 'Only Admin can perform a Stationery Store factory reset.' };
+  }
+
+  let next: ErpState = {
+    ...freshState,
+    stationeryItems: [],
+    stationeryRequests: [],
+    stationeryDamageReports: [],
+    stationeryPurchases: [],
+    stationeryCategories: [
+      'Paper & Books',
+      'Writing & Pens',
+      'Filing & Folders',
+      'Desk Supplies',
+      'Packaging & Other',
+    ],
+    stationerySettings: {
+      storeTitle: 'Store Pro',
+      defaultMinStock: 5,
+      allowLowStockAlert: true,
+    },
+  };
+  next = appendAuditLog(
+    next,
+    'Stationery Store',
+    'Factory Reset',
+    'Cleared all stationery items, stock, purchases, requests, and damage reports'
+  );
+  saveErpState(next);
+  return { ok: true, nextState: next };
+};
+
+export const syncCrmLeadStatusOnEstimation = (
+  phone: string,
+  estNo?: string
+): number => {
+  const cleanDigits = (val: string) => (val || '').replace(/\D/g, '').slice(-10);
+  const target = cleanDigits(phone);
+  if (target.length < 6) return 0;
+
+  let updatedCount = 0;
+
+  // 1. Update CRM leads in localStorage ('leads') where status is 'New' -> 'Quote Sended'
+  try {
+    const raw = localStorage.getItem('leads');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        let changed = false;
+        const nextLeads = parsed.map((lead: Record<string, unknown>) => {
+          const leadDigits = cleanDigits(String(lead.phone || ''));
+          const statusNorm = String(lead.status || '').trim().toLowerCase();
+          if (leadDigits === target && statusNorm === 'new') {
+            changed = true;
+            updatedCount += 1;
+            return {
+              ...lead,
+              status: 'Quote Sended',
+              lastActivity: estNo ? `Estimation ${estNo} created` : 'Estimation created',
+            };
+          }
+          return lead;
+        });
+        if (changed) {
+          localStorage.setItem('leads', JSON.stringify(nextLeads));
+          window.dispatchEvent(new CustomEvent('nsdw-crm-leads-updated'));
+        }
+      }
+    }
+  } catch {
+    // ignore localStorage parse errors
+  }
+
+  // 2. Also update matching ERP enquiries (status 'new' -> 'quoted')
+  try {
+    const st = loadErpState();
+    let erpChanged = false;
+    const nextEnquiries = (st.enquiries || []).map((enq) => {
+      if (cleanDigits(enq.phone || '') === target && enq.status === 'new') {
+        erpChanged = true;
+        return {
+          ...enq,
+          status: 'quoted' as const,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      return enq;
+    });
+    if (erpChanged) {
+      saveErpState({ ...st, enquiries: nextEnquiries });
+    }
+  } catch {
+    // ignore
+  }
+
+  return updatedCount;
+};
+
+/**
+ * When a Sale Order's Advance payment is verified by Admin, automatically mark any
+ * matching CRM lead (by normalized 10-digit phone) as `Closed` (if not already
+ * Closed / Dead Lead / Fake Lead) and convert matching ERP enquiries.
+ */
+export const syncCrmLeadStatusOnAdvanceVerified = (
+  phone: string,
+  orderNo?: string
+): number => {
+  const cleanDigits = (val: string) => (val || '').replace(/\D/g, '').slice(-10);
+  const target = cleanDigits(phone);
+  if (target.length < 6) return 0;
+
+  let updatedCount = 0;
+  const terminalStatuses = new Set(['closed', 'dead lead', 'fake lead']);
+
+  try {
+    const raw = localStorage.getItem('leads');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        let changed = false;
+        const nextLeads = parsed.map((lead: Record<string, unknown>) => {
+          const leadDigits = cleanDigits(String(lead.phone || ''));
+          const statusNorm = String(lead.status || '').trim().toLowerCase();
+          if (leadDigits === target && !terminalStatuses.has(statusNorm)) {
+            changed = true;
+            updatedCount += 1;
+            return {
+              ...lead,
+              status: 'Closed',
+              lastActivity: orderNo ? `Advance verified (${orderNo})` : 'Advance verified',
+            };
+          }
+          return lead;
+        });
+        if (changed) {
+          localStorage.setItem('leads', JSON.stringify(nextLeads));
+          window.dispatchEvent(new CustomEvent('nsdw-crm-leads-updated'));
+        }
+      }
+    }
+  } catch {
+    // ignore localStorage parse errors
+  }
+
+  try {
+    const st = loadErpState();
+    let erpChanged = false;
+    const nextEnquiries = (st.enquiries || []).map((enq) => {
+      if (
+        cleanDigits(enq.phone || '') === target &&
+        enq.status !== 'converted' &&
+        enq.status !== 'lost'
+      ) {
+        erpChanged = true;
+        return {
+          ...enq,
+          status: 'converted' as const,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      return enq;
+    });
+    if (erpChanged) {
+      saveErpState({ ...st, enquiries: nextEnquiries });
+    }
+  } catch {
+    // ignore
+  }
+
+  return updatedCount;
 };

@@ -1,14 +1,26 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { Header } from './components/Header';
 import { MetadataForm } from './components/MetadataForm';
 import { ConfigurationForm } from './components/ConfigurationForm';
-import { PrintableQuotation } from './components/PrintableQuotation';
 import { IosBottomNav } from './components/IosBottomNav';
-import { StPlModal } from './components/StPlModal';
-import { CustomFrameCalculator } from './components/CustomFrameCalculator';
-import { SavedProductsTab } from './components/SavedProductsTab';
-import { SavedEstimationsTab } from './components/SavedEstimationsTab';
-import { SavedSaleOrdersTab } from './components/SavedSaleOrdersTab';
+const PrintableQuotation = lazy(() =>
+  import('./components/PrintableQuotation').then((m) => ({ default: m.PrintableQuotation }))
+);
+const StPlModal = lazy(() =>
+  import('./components/StPlModal').then((m) => ({ default: m.StPlModal }))
+);
+const CustomFrameCalculator = lazy(() =>
+  import('./components/CustomFrameCalculator').then((m) => ({ default: m.CustomFrameCalculator }))
+);
+const SavedProductsTab = lazy(() =>
+  import('./components/SavedProductsTab').then((m) => ({ default: m.SavedProductsTab }))
+);
+const SavedEstimationsTab = lazy(() =>
+  import('./components/SavedEstimationsTab').then((m) => ({ default: m.SavedEstimationsTab }))
+);
+const SavedSaleOrdersTab = lazy(() =>
+  import('./components/SavedSaleOrdersTab').then((m) => ({ default: m.SavedSaleOrdersTab }))
+);
 import {
   SaleOrderTab,
   PrintableSaleOrder,
@@ -38,15 +50,34 @@ import {
   getNextEstimationNumberFromList,
   savedEstimationToNmf01Draft,
 } from './components/Nmf01EstimationTab';
-import type { Nmf01Draft } from './components/Nmf01EstimationTab';
-import { SettingsModal } from './components/SettingsModal';
-import { ChatGptPluginModal } from './components/ChatGptPluginModal';
-import { ErpDashboard } from './components/ErpDashboard';
+import type { Nmf01Draft, Nmf01Row } from './components/Nmf01EstimationTab';
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const ChatGptPluginModal = lazy(() =>
+  import('./components/ChatGptPluginModal').then((m) => ({ default: m.ChatGptPluginModal }))
+);
+const ErpDashboard = lazy(() =>
+  import('./components/ErpDashboard').then((m) => ({ default: m.ErpDashboard }))
+);
 import type { ErpSidebarSection } from './components/ErpDashboard';
-import { ErpSettingsDashboard } from './components/ErpSettingsDashboard';
+const CrmModule = lazy(() =>
+  import('./components/CrmModule').then((m) => ({ default: m.CrmModule }))
+);
+const LeadDistributionModule = lazy(() =>
+  import('./components/LeadDistributionModule').then((m) => ({ default: m.LeadDistributionModule }))
+);
+const StationeryStoreModule = lazy(() =>
+  import('./components/StationeryStoreModule').then((m) => ({ default: m.StationeryStoreModule }))
+);
+const ErpSettingsDashboard = lazy(() =>
+  import('./components/ErpSettingsDashboard').then((m) => ({ default: m.ErpSettingsDashboard }))
+);
 import { ErpLoginScreen } from './components/ErpLoginScreen';
+import { FreelancerMonitoringModule } from './components/FreelancerMonitoringModule';
 import {
   ERP_UPDATE_EVENT,
+  getActiveUser,
   getAuthSessionUserId,
   loadErpState,
   logoutErpSession,
@@ -167,7 +198,7 @@ function MainCalculatorApp() {
   const [editingItem, setEditingItem] = useState<QuotationLineItem | null>(null);
   const [showClientDetails, setShowClientDetails] = useState<boolean>(false);
   const [showStPlModal, setShowStPlModal] = useState<boolean>(false);
-  const [activeMode, setActiveMode] = useState<'erp_dashboard' | 'erp_settings' | 'standard' | 'custom' | 'saved' | 'estimation' | 'saved_estimations' | 'sale_order' | 'saved_sale_orders' | 'tax_invoice'>('erp_dashboard');
+  const [activeMode, setActiveMode] = useState<'erp_dashboard' | 'erp_settings' | 'crm' | 'lead_distribution' | 'stationery_store' | 'standard' | 'custom' | 'saved' | 'estimation' | 'saved_estimations' | 'sale_order' | 'saved_sale_orders' | 'tax_invoice'>('erp_dashboard');
   const [erpState, setErpState] = useState<ErpState>(() => loadErpState());
   const [erpSettingsSection, setErpSettingsSection] = useState<string>('application');
   const [erpDashSection, setErpDashSection] = useState<ErpSidebarSection>('home');
@@ -190,6 +221,7 @@ function MainCalculatorApp() {
     if (!initial.loginConfig?.requireLoginOnStartup) return true;
     return Boolean(getAuthSessionUserId());
   });
+  const [showFreelancerPortal, setShowFreelancerPortal] = useState(false);
 
   const handleLockLogout = () => {
     const next = logoutErpSession(erpState);
@@ -303,7 +335,10 @@ function MainCalculatorApp() {
     );
   };
 
-  const { grandTotal } = calculateCommercialTotals(items, terms);
+  const { grandTotal } = useMemo(
+    () => calculateCommercialTotals(items, terms),
+    [items, terms]
+  );
 
   const handleAddItem = (newItemData: Omit<QuotationLineItem, 'id'>) => {
     if (editingItem) {
@@ -317,7 +352,9 @@ function MainCalculatorApp() {
       // Sync edited item inside NMF01 Estimation sheet if present
       handleUpdateNmf01Draft((prev) => {
         const nextItems = prev.items.map((row) =>
-          row.sourceItemId === editingItem.id ? quotationItemToNmf01Row(updatedItem) : row
+          row.sourceItemId === editingItem.id || row.id === editingItem.id
+            ? { ...quotationItemToNmf01Row(updatedItem), id: row.id }
+            : row
         );
         nextRowCount = nextItems.filter((r) => r.name.trim() || r.price > 0).length;
         return {
@@ -326,6 +363,9 @@ function MainCalculatorApp() {
         };
       });
       setEditingItem(null);
+      if (activeMode === 'estimation' && fullScreenSubTab === 'standard_catalog') {
+        setFullScreenSubTab('document');
+      }
       showQuoteAddedToast(
         'Item Updated in Quotation',
         updatedItem.title,
@@ -425,6 +465,118 @@ function MainCalculatorApp() {
     });
   };
 
+  const handleEditEstimationRowInStandardCatalog = (row: Nmf01Row) => {
+    const existingQuoteItem = row.sourceItemId
+      ? items.find((it) => it.id === row.sourceItemId)
+      : undefined;
+
+    const inferredCode =
+      row.catalogCode ||
+      (row.name.match(/^(KW\d+|FW\d+[A-D]?|W\d+[A-D]?|V1|V2|VF|D1|DS|MD)\b/i)?.[1]?.toUpperCase() || 'W1');
+    const inferredCategory =
+      row.catalogCategory ||
+      (inferredCode === 'CUSTOM'
+        ? 'custom'
+        : inferredCode.startsWith('KW')
+        ? 'kitchen_window'
+        : inferredCode.startsWith('FW')
+        ? 'french_window'
+        : inferredCode.startsWith('V')
+        ? 'ventilator'
+        : ['D1', 'DS', 'MD'].includes(inferredCode)
+        ? 'door_frame'
+        : 'window');
+    const inferredPanels =
+      row.panelCount ||
+      Number(inferredCode.match(/\d+/)?.[0]) ||
+      1;
+    const effectiveMarginPct =
+      row.marginPct !== undefined && Number(row.marginPct) > 0
+        ? Number(row.marginPct)
+        : row.basePrice && row.basePrice > 0 && row.price > row.basePrice
+        ? Number((((row.price - row.basePrice) / row.price) * 100).toFixed(2))
+        : 0;
+
+    const editTarget: QuotationLineItem = existingQuoteItem
+      ? {
+          ...existingQuoteItem,
+          width: Number(row.width) || existingQuoteItem.width,
+          height: Number(row.height) || existingQuoteItem.height,
+          quantity: Number(row.qty) || existingQuoteItem.quantity,
+          shutterType: row.shutterType || existingQuoteItem.shutterType,
+          breakdown: {
+            ...existingQuoteItem.breakdown,
+            priceIncreasePercentage:
+              effectiveMarginPct || existingQuoteItem.breakdown.priceIncreasePercentage || 0,
+          },
+        }
+      : {
+          id: row.sourceItemId || row.id,
+          category: inferredCategory,
+          code: inferredCode,
+          title: row.name || inferredCode,
+          panelCount: inferredPanels,
+          width: Number(row.width) || 100,
+          height: Number(row.height) || 140,
+          shutterType: row.shutterType || 'with_shutter',
+          doorSection: row.doorSection,
+          withSill: row.withSill,
+          ss304Enabled: false,
+          ss304Rate: 150,
+          accessories: {
+            towerBoltQty: 0,
+            doorEyeQty: 0,
+            lockType: 'none',
+            doorHandleQty: 0,
+            safetyLockQty: 0,
+            doorCloserQty: 0,
+          },
+          quantity: Number(row.qty) || 1,
+          unitPrice: Number(row.price) || 0,
+          totalPrice: Number(((Number(row.qty) || 1) * (Number(row.price) || 0)).toFixed(2)),
+          breakdown: {
+            matchedCatalogCode: inferredCode,
+            matchedBaseSize: { width: Number(row.width) || 100, height: Number(row.height) || 140 },
+            basePrice: Number(row.basePrice ?? row.price) || 0,
+            heightDiffCm: 0,
+            heightSteps: 0,
+            heightAdjStepRate: 0,
+            heightAdjTotal: 0,
+            widthDiffCm: 0,
+            widthSteps: 0,
+            widthAdjStepRate: 0,
+            widthAdjMatchedHeight: Number(row.height) || 140,
+            widthAdjTotal: 0,
+            doorFrameAdjTotal: 0,
+            baseFramePrice: Number(row.basePrice ?? row.price) || 0,
+            ss304AreaSqFt: 0,
+            ss304Total: 0,
+            extraGrillTotal: 0,
+            extraGrillItems: [],
+            accessoriesTotal: 0,
+            accessoriesItems: [],
+            calculatedSubtotal: Number(row.basePrice ?? row.price) || 0,
+            priceIncreasePercentage: effectiveMarginPct,
+            priceIncreaseAmount: Number(row.marginAmount) || 0,
+            rawUnitPrice: Number(row.price) || 0,
+            originalLastDigit: 0,
+            roundedLastDigit: 0,
+            roundingAdjustment: 0,
+            finalUnitPrice: Number(row.price) || 0,
+            quantity: Number(row.qty) || 1,
+            totalPrice: Number(((Number(row.qty) || 1) * (Number(row.price) || 0)).toFixed(2)),
+          },
+        };
+
+    setEditingItem(editTarget);
+    if (activeMode === 'estimation') {
+      setFullScreenSubTab('standard_catalog');
+    } else {
+      setActiveMode('standard');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleNewQuotation = () => {
     if (window.confirm('Start a new quotation? This will reset all configured line items.')) {
       setItems([]);
@@ -489,6 +641,15 @@ function MainCalculatorApp() {
     setTimeout(restoreTitle, 1000);
   };
 
+  if (showFreelancerPortal) {
+    return (
+      <FreelancerMonitoringModule
+        mode="portal"
+        onExitPortal={() => setShowFreelancerPortal(false)}
+      />
+    );
+  }
+
   if (!isAuthenticated) {
     return (
       <ErpLoginScreen
@@ -498,12 +659,39 @@ function MainCalculatorApp() {
           setErpState(nextState);
           setIsAuthenticated(true);
         }}
+        onOpenFreelancerPortal={() => setShowFreelancerPortal(true)}
       />
     );
   }
 
+  const openEstimationByPhoneOrNew = (phone: string, clientName?: string) => {
+    const cleanDigits = (s: string) => (s || '').replace(/\D/g, '').slice(-10);
+    const target = cleanDigits(phone);
+    const matched =
+      target.length >= 10
+        ? savedEstimations.find((e) => cleanDigits(e.phone || '') === target)
+        : undefined;
+    if (matched) {
+      const loaded = savedEstimationToNmf01Draft(matched, savedEstimations);
+      handleUpdateNmf01Draft(loaded);
+      setActiveSavedEstimationId(matched.id);
+      setActiveMode('estimation');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    const fresh = createDefaultNmf01Draft();
+    fresh.estNo = getNextEstimationNumberFromList(savedEstimations);
+    fresh.client = clientName || '';
+    fresh.phone = target || phone || '';
+    handleUpdateNmf01Draft(fresh);
+    setActiveSavedEstimationId(null);
+    setActiveMode('estimation');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-cyan-500 selection:text-white pb-16 md:pb-0 print:min-h-0 print:bg-white print:text-slate-900 print:pb-0">
+      <Suspense fallback={<div className="min-h-[60vh] flex items-center justify-center text-slate-400 text-sm">Loading...</div>}>
       {activeMode === 'erp_dashboard' ? (
         <div className="no-print">
           <ErpDashboard
@@ -599,6 +787,59 @@ function MainCalculatorApp() {
               setActiveSaleOrderId(null);
             }}
             onLockLogout={handleLockLogout}
+            onOpenCrm={() => {
+              setActiveMode('crm');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenLeadDistribution={() => {
+              if (getActiveUser(erpState).role === 'Admin') {
+                setActiveMode('lead_distribution');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            onOpenStationeryStore={() => {
+              setActiveMode('stationery_store');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </div>
+      ) : activeMode === 'stationery_store' ? (
+        <div className="no-print">
+          <StationeryStoreModule
+            erpState={erpState}
+            activeUser={getActiveUser(erpState)}
+            onErpStateUpdated={setErpState}
+            onClose={() => {
+              setErpDashSection('home');
+              setActiveMode('erp_dashboard');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </div>
+      ) : activeMode === 'crm' ? (
+        <div className="no-print">
+          <CrmModule
+            activeUser={getActiveUser(erpState)}
+            allUsers={erpState.users}
+            savedEstimations={savedEstimations}
+            onOpenEstimationByPhone={openEstimationByPhoneOrNew}
+            onClose={() => {
+              setErpDashSection('home');
+              setActiveMode('erp_dashboard');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </div>
+      ) : activeMode === 'lead_distribution' ? (
+        <div className="no-print">
+          <LeadDistributionModule
+            users={erpState.users}
+            onErpStateUpdated={setErpState}
+            onClose={() => {
+              setErpDashSection('home');
+              setActiveMode('erp_dashboard');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         </div>
       ) : activeMode === 'tax_invoice' ? (
@@ -647,6 +888,59 @@ function MainCalculatorApp() {
               setActiveSaleOrderId(null);
             }}
             onLockLogout={handleLockLogout}
+            onOpenCrm={() => {
+              setActiveMode('crm');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenLeadDistribution={() => {
+              if (getActiveUser(erpState).role === 'Admin') {
+                setActiveMode('lead_distribution');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            onOpenStationeryStore={() => {
+              setActiveMode('stationery_store');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </div>
+      ) : activeMode === 'stationery_store' ? (
+        <div className="no-print">
+          <StationeryStoreModule
+            erpState={erpState}
+            activeUser={getActiveUser(erpState)}
+            onErpStateUpdated={setErpState}
+            onClose={() => {
+              setErpDashSection('home');
+              setActiveMode('erp_dashboard');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </div>
+      ) : activeMode === 'crm' ? (
+        <div className="no-print">
+          <CrmModule
+            activeUser={getActiveUser(erpState)}
+            allUsers={erpState.users}
+            savedEstimations={savedEstimations}
+            onOpenEstimationByPhone={openEstimationByPhoneOrNew}
+            onClose={() => {
+              setErpDashSection('home');
+              setActiveMode('erp_dashboard');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </div>
+      ) : activeMode === 'lead_distribution' ? (
+        <div className="no-print">
+          <LeadDistributionModule
+            users={erpState.users}
+            onErpStateUpdated={setErpState}
+            onClose={() => {
+              setErpDashSection('home');
+              setActiveMode('erp_dashboard');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         </div>
       ) : activeMode === 'estimation' || activeMode === 'sale_order' ? (
@@ -777,20 +1071,22 @@ function MainCalculatorApp() {
               >
                 <Calculator className="h-4 w-4" />
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setErpSettingsSection(
-                    activeMode === 'estimation' ? 'print_settings' : 'sale_order_print_settings'
-                  );
-                  setActiveMode('erp_settings');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/80 transition-colors"
-                title="Print Settings"
-              >
-                <Settings className="h-4 w-4" />
-              </button>
+              {getActiveUser(erpState).role === 'Admin' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErpSettingsSection(
+                      activeMode === 'estimation' ? 'print_settings' : 'sale_order_print_settings'
+                    );
+                    setActiveMode('erp_settings');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/80 transition-colors"
+                  title="Print Settings"
+                >
+                  <Settings className="h-4 w-4" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -887,12 +1183,13 @@ function MainCalculatorApp() {
                 <SavedSaleOrdersTab
                   activeSaleOrderId={activeSaleOrderId}
                   onOpenSaleOrder={(rec, asCopy = false) => {
+                    const allowCopy = asCopy && getActiveUser(erpState).role === 'Admin';
                     const loaded = savedSaleOrderToDraft(rec);
-                    if (asCopy) {
+                    if (allowCopy) {
                       loaded.orderNo = getNextSaleOrderNumber(savedSaleOrders);
                     }
                     setSaleOrderDraft(loaded);
-                    setActiveSaleOrderId(asCopy ? null : rec.id);
+                    setActiveSaleOrderId(allowCopy ? null : rec.id);
                     setFullScreenSubTab('document');
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
@@ -929,6 +1226,11 @@ function MainCalculatorApp() {
                     setItems([]);
                     setEditingItem(null);
                   }}
+                  onEditRowInStandardCatalog={handleEditEstimationRowInStandardCatalog}
+                  onBackToCrm={() => {
+                    setActiveMode('crm');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
                 />
               ) : (
                 <SaleOrderTab
@@ -958,10 +1260,14 @@ function MainCalculatorApp() {
             onNewQuotation={handleNewQuotation}
             onLoadSample={handleLoadSample}
             onOpenStPlModal={() => setShowStPlModal(true)}
-            onOpenSettings={() => {
-              setSettingsInitialTab('price_master');
-              setShowSettingsModal(true);
-            }}
+            onOpenSettings={
+              getActiveUser(erpState).role === 'Admin'
+                ? () => {
+                    setSettingsInitialTab('price_master');
+                    setShowSettingsModal(true);
+                  }
+                : undefined
+            }
             onOpenChatGptPlugin={() => {
               setChatGptTargetItem(null);
               setShowChatGptModal(true);
@@ -1145,12 +1451,13 @@ function MainCalculatorApp() {
               <SavedSaleOrdersTab
                 activeSaleOrderId={activeSaleOrderId}
                 onOpenSaleOrder={(rec, asCopy = false) => {
+                  const allowCopy = asCopy && getActiveUser(erpState).role === 'Admin';
                   const loaded = savedSaleOrderToDraft(rec);
-                  if (asCopy) {
+                  if (allowCopy) {
                     loaded.orderNo = getNextSaleOrderNumber(savedSaleOrders);
                   }
                   setSaleOrderDraft(loaded);
-                  setActiveSaleOrderId(asCopy ? null : rec.id);
+                  setActiveSaleOrderId(allowCopy ? null : rec.id);
                   setActiveMode('sale_order');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
@@ -1195,6 +1502,16 @@ function MainCalculatorApp() {
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onConvertToSaleOrder={(rec) => {
+                  const existingOrd = savedSaleOrders.find(
+                    (o) => o.sourceEstId === rec.id || (rec.estNo && o.sourceEstNo === rec.estNo)
+                  );
+                  if (existingOrd) {
+                    setSaleOrderDraft(saleOrderRecordToDraft(existingOrd));
+                    setActiveSaleOrderId(existingOrd.id);
+                    setActiveMode('sale_order');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    return;
+                  }
                   const converted = estimationRecordToSaleOrderDraft(rec, savedSaleOrders);
                   setSaleOrderDraft(converted);
                   setActiveSaleOrderId(null);
@@ -1222,6 +1539,10 @@ function MainCalculatorApp() {
                 onAfterSaveResetQuote={() => {
                   setItems([]);
                   setEditingItem(null);
+                }}
+                onBackToCrm={() => {
+                  setActiveMode('crm');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
               />
             ) : activeMode === 'saved' ? (
@@ -1270,23 +1591,32 @@ function MainCalculatorApp() {
           </main>
         </>
       )}
+      </Suspense>
 
       {/* ST-PL Price List Modal */}
-      <StPlModal
-        isOpen={showStPlModal}
-        onClose={() => setShowStPlModal(false)}
-        onSelectProduct={handleSelectStPlProduct}
-      />
+      {showStPlModal && (
+        <Suspense fallback={null}>
+          <StPlModal
+            isOpen={showStPlModal}
+            onClose={() => setShowStPlModal(false)}
+            onSelectProduct={handleSelectStPlProduct}
+          />
+        </Suspense>
+      )}
 
       {/* iOS Floating Bottom Navigation */}
       <IosBottomNav
         itemCount={items.length}
         grandTotal={grandTotal}
         onPrint={handlePrint}
-        onOpenSettings={() => {
-          setSettingsInitialTab('price_master');
-          setShowSettingsModal(true);
-        }}
+        onOpenSettings={
+          getActiveUser(erpState).role === 'Admin'
+            ? () => {
+                setSettingsInitialTab('price_master');
+                setShowSettingsModal(true);
+              }
+            : undefined
+        }
         onOpenChatGptPlugin={() => {
           setChatGptTargetItem(null);
           setShowChatGptModal(true);
@@ -1294,23 +1624,31 @@ function MainCalculatorApp() {
       />
 
       {/* Enterprise Fixed Price Master Settings Modal */}
-      <SettingsModal
-        isOpen={showSettingsModal}
-        onClose={() => setShowSettingsModal(false)}
-        initialTab={settingsInitialTab}
-        focusAskAiTrigger={askAiFocusTrigger}
-        onAddItem={handleAddItem}
-      />
+      {showSettingsModal && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            isOpen={showSettingsModal}
+            onClose={() => setShowSettingsModal(false)}
+            initialTab={settingsInitialTab}
+            focusAskAiTrigger={askAiFocusTrigger}
+            onAddItem={handleAddItem}
+          />
+        </Suspense>
+      )}
 
       {/* ChatGPT AI Quotation Plugin Modal */}
-      <ChatGptPluginModal
-        isOpen={showChatGptModal}
-        onClose={() => setShowChatGptModal(false)}
-        items={items}
-        meta={meta}
-        terms={terms}
-        initialItem={chatGptTargetItem}
-      />
+      {showChatGptModal && (
+        <Suspense fallback={null}>
+          <ChatGptPluginModal
+            isOpen={showChatGptModal}
+            onClose={() => setShowChatGptModal(false)}
+            items={items}
+            meta={meta}
+            terms={terms}
+            initialItem={chatGptTargetItem}
+          />
+        </Suspense>
+      )}
 
       {/* Printable View (Visible only during Print / PDF Export) */}
       {activeMode === 'tax_invoice' ? (
@@ -1322,7 +1660,9 @@ function MainCalculatorApp() {
       ) : activeMode === 'estimation' ? (
         <PrintableNmf01Estimation draft={nmf01Draft} />
       ) : (
-        <PrintableQuotation meta={meta} items={items} terms={terms} />
+        <Suspense fallback={null}>
+          <PrintableQuotation meta={meta} items={items} terms={terms} />
+        </Suspense>
       )}
 
       {/* Item Added to Quote / Estimation Reminder Notification */}
@@ -1376,8 +1716,8 @@ function MainCalculatorApp() {
         </div>
       )}
 
-      {/* License Expiry Notification Toast */}
-      {licenseStatus.isExpiringSoon && !dismissedExpiryAlert && (
+      {/* License Expiry Notification Toast (Admin Only) */}
+      {getActiveUser(erpState).role === 'Admin' && licenseStatus.isExpiringSoon && !dismissedExpiryAlert && (
         <div
           role="alert"
           className={`fixed top-3 left-3 right-3 sm:left-auto sm:top-4 sm:right-4 sm:w-[400px] z-[9999] print:hidden rounded-2xl border shadow-2xl backdrop-blur-xl p-4 flex items-start gap-3 transition-all ${licenseStatus.daysRemaining === 0

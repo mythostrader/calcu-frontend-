@@ -685,8 +685,10 @@ export const SavedEstimationsTab: React.FC<SavedEstimationsTabProps> = ({
                     >
                       <ClipboardCheck className="h-3.5 w-3.5" />
                       <span>
-                        {savedSaleOrders.some((o) => o.sourceEstId === rec.id)
-                          ? 'Confirmed • Open / New Sale Order'
+                        {savedSaleOrders.some(
+                          (o) => o.sourceEstId === rec.id || (rec.estNo && o.sourceEstNo === rec.estNo)
+                        )
+                          ? 'Confirmed • Open Existing Sale Order'
                           : 'Confirm & Create Sales Order Bill'}
                       </span>
                     </button>

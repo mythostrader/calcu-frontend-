@@ -11,6 +11,9 @@ import {
   Landmark,
   Check,
   ImagePlus,
+  Pencil,
+  Trash2,
+  MoreVertical,
 } from 'lucide-react';
 import {
   appendAuditLog,
@@ -122,12 +125,56 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
     imageDataUrl: '',
   });
   const [openBankDropdown, setOpenBankDropdown] = useState<null | 'from' | 'to'>(null);
+  const [openActionRowId, setOpenActionRowId] = useState<string | null>(null);
+  const [editingTxId, setEditingTxId] = useState<string | null>(null);
+  const [editingCashTxId, setEditingCashTxId] = useState<string | null>(null);
+  const [editingBankId, setEditingBankId] = useState<string | null>(null);
+
+  const openEditBank = (b: ErpBankAccount) => {
+    setEditingBankId(b.id);
+    setBankForm({
+      name: b.name || '',
+      openingBalance: b.openingBalance ? String(b.openingBalance) : '',
+      asOfDate: b.asOfDate || new Date().toISOString().slice(0, 10),
+      accountNo: b.accountNo || '',
+      ifsc: b.ifsc || '',
+      upiId: b.upiId || '',
+      bankName: b.bankName || '',
+      accountHolderName: b.accountHolderName || '',
+    });
+    setShowAddBankModal(true);
+  };
+
+  const handleDeleteBank = (b: ErpBankAccount) => {
+    if (!window.confirm(`Delete bank account "${b.name}" (${b.accountNo})?`)) {
+      return;
+    }
+    const remainingBanks = erpState.bankAccounts.filter((acc) => acc.id !== b.id);
+    let next: ErpState = {
+      ...erpState,
+      bankAccounts: remainingBanks,
+    };
+    next = appendAuditLog(
+      next,
+      'Cash & Bank',
+      'Deleted Bank Account',
+      `${b.name} (${b.accountNo})`
+    );
+    saveErpState(next);
+    onChangeErpState(next);
+    if (selectedBankId === b.id) {
+      const nextFirmBank = remainingBanks.find((acc) => acc.firmId === erpState.activeFirmId);
+      setSelectedBankId(nextFirmBank?.id || '');
+    }
+    onToast(`Deleted bank account "${b.name}".`);
+  };
 
   const openTransferModal = (
     mode: 'cash_to_bank' | 'bank_to_cash' | 'bank_to_bank' | 'bank_adjust'
   ) => {
     const primaryId = activeBank?.id || firmBanks[0]?.id || '';
     const otherId = firmBanks.find((b) => b.id !== primaryId)?.id || '';
+    setEditingTxId(null);
     setTransferForm({
       fromBankId: mode === 'cash_to_bank' ? '' : primaryId,
       toBankId: mode === 'cash_to_bank' ? primaryId : mode === 'bank_to_bank' ? otherId : '',
@@ -140,6 +187,71 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
     setOpenBankDropdown(null);
     setShowDepositMenu(false);
     setTransferModal(mode);
+  };
+
+  const openEditTx = (txId: string) => {
+    const tx = firmTxs.find((t) => t.id === txId);
+    if (!tx) return;
+    if (tx.type === 'add_cash' || tx.type === 'reduce_cash') {
+      setEditingCashTxId(tx.id);
+      setCashForm({
+        mode: tx.type,
+        amount: String(tx.amount),
+        date: tx.date || new Date().toISOString().slice(0, 10),
+        description: tx.description || '',
+      });
+      setShowAdjustCashModal(true);
+      return;
+    }
+    const mode: 'cash_to_bank' | 'bank_to_cash' | 'bank_to_bank' | 'bank_adjust' =
+      tx.type === 'cash_to_bank'
+        ? 'cash_to_bank'
+        : tx.type === 'bank_to_cash'
+          ? 'bank_to_cash'
+          : tx.type === 'bank_to_bank'
+            ? 'bank_to_bank'
+            : 'bank_adjust';
+    setEditingTxId(tx.id);
+    setTransferForm({
+      fromBankId:
+        tx.type === 'bank_adjust_add'
+          ? tx.toAccountId || ''
+          : tx.type === 'bank_adjust_reduce'
+            ? tx.fromAccountId || ''
+            : tx.fromAccountId === 'cash'
+              ? ''
+              : tx.fromAccountId || '',
+      toBankId: tx.toAccountId === 'cash' ? '' : tx.toAccountId || '',
+      adjustDir: tx.type === 'bank_adjust_reduce' ? 'reduce' : 'add',
+      amount: String(tx.amount),
+      date: tx.date || new Date().toISOString().slice(0, 10),
+      description: tx.description || '',
+      imageDataUrl: tx.imageDataUrl || '',
+    });
+    setOpenBankDropdown(null);
+    setShowDepositMenu(false);
+    setTransferModal(mode);
+  };
+
+  const handleDeleteTx = (txId: string) => {
+    const tx = firmTxs.find((t) => t.id === txId);
+    if (!tx) return;
+    if (!window.confirm(`Delete this ${tx.type.replace(/_/g, ' ')} transaction of ₹${fmtINR(tx.amount)}?`)) {
+      return;
+    }
+    let next: ErpState = {
+      ...erpState,
+      cashBankTxs: (erpState.cashBankTxs || []).filter((t) => t.id !== txId),
+    };
+    next = appendAuditLog(
+      next,
+      'Cash & Bank',
+      `Deleted ${tx.type.replace(/_/g, ' ')}`,
+      `₹${fmtINR(tx.amount)} — ${tx.description || ''}`
+    );
+    saveErpState(next);
+    onChangeErpState(next);
+    onToast('Transaction deleted.');
   };
 
   const activeBank =
@@ -202,6 +314,8 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
       date: string;
       amount: number;
       isCredit: boolean;
+      editableTxId?: string;
+      hasImage?: boolean;
     }> = [];
 
     const openingCash = Number(settings.accounting.cashOpeningBalance) || 0;
@@ -280,6 +394,8 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
           date: tx.date,
           amount: tx.amount,
           isCredit: true,
+          editableTxId: tx.id,
+          hasImage: !!tx.imageDataUrl,
         });
       } else if (tx.type === 'reduce_cash') {
         rows.push({
@@ -289,6 +405,8 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
           date: tx.date,
           amount: tx.amount,
           isCredit: false,
+          editableTxId: tx.id,
+          hasImage: !!tx.imageDataUrl,
         });
       } else if (tx.type === 'bank_to_cash') {
         const bank = firmBanks.find((b) => b.id === tx.fromAccountId);
@@ -299,6 +417,8 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
           date: tx.date,
           amount: tx.amount,
           isCredit: true,
+          editableTxId: tx.id,
+          hasImage: !!tx.imageDataUrl,
         });
       } else if (tx.type === 'cash_to_bank') {
         const bank = firmBanks.find((b) => b.id === tx.toAccountId);
@@ -309,6 +429,8 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
           date: tx.date,
           amount: tx.amount,
           isCredit: false,
+          editableTxId: tx.id,
+          hasImage: !!tx.imageDataUrl,
         });
       }
     }
@@ -330,6 +452,8 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
       date: string;
       amount: number;
       isCredit: boolean;
+      editableTxId?: string;
+      hasImage?: boolean;
     }> = [];
 
     if ((Number(activeBank.openingBalance) || 0) !== 0) {
@@ -400,6 +524,8 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
           date: tx.date,
           amount: tx.amount,
           isCredit: true,
+          editableTxId: tx.id,
+          hasImage: !!tx.imageDataUrl,
         });
       } else if (tx.type === 'bank_to_cash' && tx.fromAccountId === activeBank.id) {
         rows.push({
@@ -409,6 +535,8 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
           date: tx.date,
           amount: tx.amount,
           isCredit: false,
+          editableTxId: tx.id,
+          hasImage: !!tx.imageDataUrl,
         });
       } else if (tx.type === 'bank_to_bank') {
         if (tx.fromAccountId === activeBank.id) {
@@ -420,6 +548,8 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
             date: tx.date,
             amount: tx.amount,
             isCredit: false,
+            editableTxId: tx.id,
+            hasImage: !!tx.imageDataUrl,
           });
         } else if (tx.toAccountId === activeBank.id) {
           const fromBank = firmBanks.find((b) => b.id === tx.fromAccountId);
@@ -430,6 +560,8 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
             date: tx.date,
             amount: tx.amount,
             isCredit: true,
+            editableTxId: tx.id,
+            hasImage: !!tx.imageDataUrl,
           });
         }
       } else if (tx.type === 'bank_adjust_add' && tx.toAccountId === activeBank.id) {
@@ -440,6 +572,8 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
           date: tx.date,
           amount: tx.amount,
           isCredit: true,
+          editableTxId: tx.id,
+          hasImage: !!tx.imageDataUrl,
         });
       } else if (tx.type === 'bank_adjust_reduce' && tx.fromAccountId === activeBank.id) {
         rows.push({
@@ -449,6 +583,8 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
           date: tx.date,
           amount: tx.amount,
           isCredit: false,
+          editableTxId: tx.id,
+          hasImage: !!tx.imageDataUrl,
         });
       }
     }
@@ -463,8 +599,11 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
       onToast('Enter Account Display Name and Account Number.');
       return;
     }
-    const newBank: ErpBankAccount = {
-      id: `bank-${Date.now()}`,
+    const existingBank = editingBankId
+      ? erpState.bankAccounts.find((b) => b.id === editingBankId)
+      : undefined;
+    const savedBank: ErpBankAccount = {
+      id: existingBank ? existingBank.id : `bank-${Date.now()}`,
       firmId: erpState.activeFirmId,
       name: bankForm.name.trim(),
       bankName: bankForm.bankName.trim(),
@@ -474,22 +613,25 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
       upiId: bankForm.upiId.trim(),
       asOfDate: bankForm.asOfDate,
       openingBalance: Number(bankForm.openingBalance) || 0,
-      isDefault: firmBanks.length === 0,
+      isDefault: existingBank ? existingBank.isDefault : firmBanks.length === 0,
     };
     let next: ErpState = {
       ...erpState,
-      bankAccounts: [...erpState.bankAccounts, newBank],
+      bankAccounts: existingBank
+        ? erpState.bankAccounts.map((b) => (b.id === existingBank.id ? savedBank : b))
+        : [...erpState.bankAccounts, savedBank],
     };
     next = appendAuditLog(
       next,
       'Cash & Bank',
-      'Added Bank Account',
-      `${newBank.name} (Opening ₹${fmtINR(newBank.openingBalance)})`
+      existingBank ? 'Updated Bank Account' : 'Added Bank Account',
+      `${savedBank.name} (Opening ₹${fmtINR(savedBank.openingBalance)})`
     );
     saveErpState(next);
     onChangeErpState(next);
-    setSelectedBankId(newBank.id);
+    setSelectedBankId(savedBank.id);
     setShowAddBankModal(false);
+    setEditingBankId(null);
     setBankForm({
       name: '',
       openingBalance: '',
@@ -501,7 +643,11 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
       accountHolderName: '',
     });
     onChangeSubTab('banks');
-    onToast(`Added bank account "${newBank.name}"!`);
+    onToast(
+      existingBank
+        ? `Updated bank account "${savedBank.name}"!`
+        : `Added bank account "${savedBank.name}"!`
+    );
   };
 
   const handleAdjustCashSubmit = (e: React.FormEvent) => {
@@ -511,8 +657,11 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
       onToast('Enter an amount greater than 0.');
       return;
     }
+    const existing = editingCashTxId
+      ? (erpState.cashBankTxs || []).find((t) => t.id === editingCashTxId)
+      : undefined;
     const tx: ErpCashBankTx = {
-      id: `cb-${Date.now()}`,
+      id: existing ? existing.id : `cb-${Date.now()}`,
       firmId: erpState.activeFirmId,
       type: cashForm.mode,
       fromAccountId: cashForm.mode === 'reduce_cash' ? 'cash' : undefined,
@@ -520,21 +669,28 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
       amount: amt,
       date: cashForm.date,
       description: cashForm.description.trim() || (cashForm.mode === 'add_cash' ? 'Add Cash' : 'Reduce Cash'),
-      createdAt: new Date().toISOString(),
+      createdAt: existing ? existing.createdAt : new Date().toISOString(),
     };
     let next: ErpState = {
       ...erpState,
-      cashBankTxs: [tx, ...(erpState.cashBankTxs || [])],
+      cashBankTxs: existing
+        ? (erpState.cashBankTxs || []).map((t) => (t.id === existing.id ? tx : t))
+        : [tx, ...(erpState.cashBankTxs || [])],
     };
     next = appendAuditLog(
       next,
       'Cash & Bank',
-      cashForm.mode === 'add_cash' ? 'Added Cash' : 'Reduced Cash',
+      existing
+        ? `Updated ${cashForm.mode === 'add_cash' ? 'Added Cash' : 'Reduced Cash'}`
+        : cashForm.mode === 'add_cash'
+          ? 'Added Cash'
+          : 'Reduced Cash',
       `₹${fmtINR(amt)} — ${tx.description}`
     );
     saveErpState(next);
     onChangeErpState(next);
     setShowAdjustCashModal(false);
+    setEditingCashTxId(null);
     setCashForm({
       mode: 'add_cash',
       amount: '',
@@ -542,7 +698,11 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
       description: '',
     });
     onChangeSubTab('cash');
-    onToast(`Cash updated (${cashForm.mode === 'add_cash' ? '+' : '-'}₹${fmtINR(amt)})!`);
+    onToast(
+      existing
+        ? `Cash transaction updated (₹${fmtINR(amt)})!`
+        : `Cash updated (${cashForm.mode === 'add_cash' ? '+' : '-'}₹${fmtINR(amt)})!`
+    );
   };
 
   const handleTransferSubmit = (e: React.FormEvent) => {
@@ -628,15 +788,30 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
       };
     }
 
+    const existingTx = editingTxId
+      ? (erpState.cashBankTxs || []).find((t) => t.id === editingTxId)
+      : undefined;
+    const finalTx: ErpCashBankTx = existingTx
+      ? { ...tx, id: existingTx.id, createdAt: existingTx.createdAt }
+      : tx;
+
     let next: ErpState = {
       ...erpState,
-      cashBankTxs: [tx, ...(erpState.cashBankTxs || [])],
+      cashBankTxs: existingTx
+        ? (erpState.cashBankTxs || []).map((t) => (t.id === existingTx.id ? finalTx : t))
+        : [finalTx, ...(erpState.cashBankTxs || [])],
     };
-    next = appendAuditLog(next, 'Cash & Bank', tx.type.replace(/_/g, ' '), `₹${fmtINR(amt)} — ${tx.description}`);
+    next = appendAuditLog(
+      next,
+      'Cash & Bank',
+      existingTx ? `Updated ${finalTx.type.replace(/_/g, ' ')}` : finalTx.type.replace(/_/g, ' '),
+      `₹${fmtINR(amt)} — ${finalTx.description}`
+    );
     saveErpState(next);
     onChangeErpState(next);
     setSelectedBankId(focusBankId);
     setTransferModal(null);
+    setEditingTxId(null);
     setOpenBankDropdown(null);
     setTransferForm({
       fromBankId: '',
@@ -647,7 +822,7 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
       description: '',
       imageDataUrl: '',
     });
-    onToast(`Transaction recorded: ₹${fmtINR(amt)}`);
+    onToast(existingTx ? `Transaction updated: ₹${fmtINR(amt)}` : `Transaction recorded: ₹${fmtINR(amt)}`);
   };
 
   const previewUpdatedCash =
@@ -655,7 +830,12 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
     (cashForm.mode === 'add_cash' ? Number(cashForm.amount) || 0 : -(Number(cashForm.amount) || 0));
 
   return (
-    <div className="space-y-4">
+    <div
+      className="space-y-4"
+      onClick={() => {
+        if (openActionRowId) setOpenActionRowId(null);
+      }}
+    >
       {/* ==================== BANK ACCOUNTS VIEW (SCREENSHOT 3) ==================== */}
       {subTab === 'banks' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
@@ -673,7 +853,20 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setShowAddBankModal(true)}
+              onClick={() => {
+                setEditingBankId(null);
+                setBankForm({
+                  name: '',
+                  openingBalance: '',
+                  asOfDate: new Date().toISOString().slice(0, 10),
+                  accountNo: '',
+                  ifsc: '',
+                  upiId: '',
+                  bankName: '',
+                  accountHolderName: '',
+                });
+                setShowAddBankModal(true);
+              }}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#e11d48] hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm"
             >
               <Plus className="h-3.5 w-3.5" /> Add Bank
@@ -714,11 +907,20 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                     const bal = bankBalances[b.id] || 0;
                     const isSel = activeBank?.id === b.id;
                     return (
-                      <button
+                      <div
                         key={b.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => setSelectedBankId(b.id)}
-                        className={`w-full px-4 py-3 text-left flex items-center justify-between text-xs transition-colors ${
+                        onDoubleClick={() => openEditBank(b)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedBankId(b.id);
+                          }
+                        }}
+                        title="Double-click or click Edit to edit bank account"
+                        className={`w-full px-4 py-3 text-left flex items-center justify-between text-xs transition-colors cursor-pointer ${
                           isSel ? 'bg-[#dbeafe]/70 font-bold text-slate-900' : 'hover:bg-slate-50 text-slate-700'
                         }`}
                       >
@@ -726,14 +928,59 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                           <div className="truncate font-bold">{b.name}</div>
                           <div className="text-[10px] text-slate-500 font-mono truncate">{b.accountNo}</div>
                         </div>
-                        <span
-                          className={`font-mono font-bold shrink-0 ${
-                            bal >= 0 ? 'text-emerald-600' : 'text-rose-600'
-                          }`}
-                        >
-                          {fmtINR(bal)}
-                        </span>
-                      </button>
+                        <div className="flex items-center gap-1.5 shrink-0 relative">
+                          <span
+                            className={`font-mono font-bold ${
+                              bal >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                            }`}
+                          >
+                            {fmtINR(bal)}
+                          </span>
+                          <div className="relative">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const key = `bank-${b.id}`;
+                                setOpenActionRowId((cur) => (cur === key ? null : key));
+                              }}
+                              title="Bank actions"
+                              className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors"
+                            >
+                              <MoreVertical className="h-4 w-4" />
+                            </button>
+                            {openActionRowId === `bank-${b.id}` && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="absolute right-0 mt-1 w-28 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-40 text-left"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenActionRowId(null);
+                                    openEditBank(b);
+                                  }}
+                                  className="w-full px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 flex items-center gap-2"
+                                >
+                                  <Pencil className="h-3.5 w-3.5 text-blue-600" />
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenActionRowId(null);
+                                    handleDeleteBank(b);
+                                  }}
+                                  className="w-full px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  Delete
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
                     );
                   })}
               </div>
@@ -824,6 +1071,7 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                           <th className="px-4 py-2.5">Name</th>
                           <th className="px-4 py-2.5">Date</th>
                           <th className="px-4 py-2.5 text-right">Amount</th>
+                          <th className="px-2 py-2.5 text-right w-12"></th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -849,11 +1097,57 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                               >
                                 {r.isCredit ? '+' : '-'}₹{fmtINR(r.amount)}
                               </td>
+                              <td className="px-2 py-2.5 text-right relative">
+                                {r.editableTxId ? (
+                                  <div className="inline-block relative">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setOpenActionRowId((cur) => (cur === r.id ? null : r.id));
+                                      }}
+                                      className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                                      title="Actions"
+                                    >
+                                      <MoreVertical className="h-4 w-4" />
+                                    </button>
+                                    {openActionRowId === r.id && (
+                                      <div
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="absolute right-0 mt-1 w-28 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-40 text-left"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenActionRowId(null);
+                                            openEditTx(r.editableTxId!);
+                                          }}
+                                          className="w-full px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 flex items-center gap-2"
+                                        >
+                                          <Pencil className="h-3.5 w-3.5 text-blue-600" />
+                                          Edit
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenActionRowId(null);
+                                            handleDeleteTx(r.editableTxId!);
+                                          }}
+                                          className="w-full px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                          Delete
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : null}
+                              </td>
                             </tr>
                           ))}
                         {selectedBankLedger.length === 0 && (
                           <tr>
-                            <td colSpan={4} className="px-4 py-10 text-center text-slate-400">
+                            <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
                               No bank transactions yet. Use "Deposit / Withdraw" or record a UPI/Bank Sale Order.
                             </td>
                           </tr>
@@ -927,12 +1221,13 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                   <th className="px-4 py-2.5">Name</th>
                   <th className="px-4 py-2.5">Date</th>
                   <th className="px-4 py-2.5 text-right">Amount</th>
+                  <th className="px-2 py-2.5 text-right w-12"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {cashLedger.rows.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="px-4 py-10 text-center text-slate-400">
+                    <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
                       No cash transactions yet. Click "Adjust Cash" to add opening cash or create a Sale Order.
                     </td>
                   </tr>
@@ -962,6 +1257,52 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                         >
                           ₹ {fmtINR(r.amount)}
                         </td>
+                        <td className="px-2 py-2.5 text-right relative">
+                          {r.editableTxId ? (
+                            <div className="inline-block relative">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenActionRowId((cur) => (cur === r.id ? null : r.id));
+                                }}
+                                className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                                title="Actions"
+                              >
+                                <MoreVertical className="h-4 w-4" />
+                              </button>
+                              {openActionRowId === r.id && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute right-0 mt-1 w-28 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-40 text-left"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenActionRowId(null);
+                                      openEditTx(r.editableTxId!);
+                                    }}
+                                    className="w-full px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 flex items-center gap-2"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5 text-blue-600" />
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenActionRowId(null);
+                                      handleDeleteTx(r.editableTxId!);
+                                    }}
+                                    className="w-full px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    Delete
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ) : null}
+                        </td>
                       </tr>
                     ))
                 )}
@@ -979,10 +1320,15 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
             className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-5 space-y-4"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900 m-0">Adjust Cash</h3>
+              <h3 className="text-base font-extrabold text-slate-900 m-0">
+                {editingCashTxId ? 'Edit Cash Adjustment' : 'Adjust Cash'}
+              </h3>
               <button
                 type="button"
-                onClick={() => setShowAdjustCashModal(false)}
+                onClick={() => {
+                  setShowAdjustCashModal(false);
+                  setEditingCashTxId(null);
+                }}
                 className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500"
               >
                 <X className="h-4 w-4" />
@@ -1060,7 +1406,10 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setShowAdjustCashModal(false)}
+                onClick={() => {
+                  setShowAdjustCashModal(false);
+                  setEditingCashTxId(null);
+                }}
                 className="px-5 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
               >
                 Cancel
@@ -1084,10 +1433,15 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
             className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-3xl w-full p-6 space-y-5"
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900 m-0">Add Bank Account</h3>
+              <h3 className="text-base font-extrabold text-slate-900 m-0">
+                {editingBankId ? 'Edit Bank Account' : 'Add Bank Account'}
+              </h3>
               <button
                 type="button"
-                onClick={() => setShowAddBankModal(false)}
+                onClick={() => {
+                  setShowAddBankModal(false);
+                  setEditingBankId(null);
+                }}
                 className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500"
               >
                 <X className="h-4 w-4" />
@@ -1188,7 +1542,10 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
               <button
                 type="button"
-                onClick={() => setShowAddBankModal(false)}
+                onClick={() => {
+                  setShowAddBankModal(false);
+                  setEditingBankId(null);
+                }}
                 className="px-5 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
               >
                 Cancel
@@ -1197,7 +1554,7 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                 type="submit"
                 className="px-6 py-2 rounded-full bg-[#e11d48] hover:bg-rose-700 text-white text-xs font-extrabold shadow"
               >
-                Save Bank Account
+                {editingBankId ? 'Update Bank Account' : 'Save Bank Account'}
               </button>
             </div>
           </form>
@@ -1240,6 +1597,7 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                   onClick={() => {
                     setOpenBankDropdown(null);
                     setTransferModal(null);
+                    setEditingTxId(null);
                   }}
                   className="p-1 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
                 >
@@ -1504,6 +1862,7 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                   onClick={() => {
                     setOpenBankDropdown(null);
                     setTransferModal(null);
+                    setEditingTxId(null);
                   }}
                   className="px-6 py-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm transition-colors"
                 >

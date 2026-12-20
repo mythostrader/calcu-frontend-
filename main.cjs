@@ -47,34 +47,48 @@ async function renderCleanPdfBuffer(sourceWindow) {
 
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const tmpHtmlPath = path.join(os.tmpdir(), `nsdw-electron-pdf-${stamp}.html`);
-  const bg = payload.pageBg || '#ffffff';
+  const rawBg = (payload.pageBg || '#ffffff').trim().toLowerCase();
+  const bg = rawBg === '#fff' || rawBg === '#ffffff' || rawBg === 'white' ? '#fefefe' : payload.pageBg;
 
   const standaloneHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="color-scheme" content="light only" />
   ${payload.linkTags}
   ${payload.styleTags}
   <style>
     @page {
-      margin: 7mm;
+      margin: 0;
     }
     html, body {
       margin: 0 !important;
       padding: 0 !important;
+      min-height: 100vh !important;
+      color-scheme: light only !important;
       background: ${bg} !important;
       background-color: ${bg} !important;
-      min-height: 0 !important;
-      height: auto !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
+    .pdf-opaque-page-bg {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background-color: ${bg} !important;
+      z-index: -1;
+      pointer-events: none;
+    }
     .print-only-container {
       display: block !important;
+      position: relative !important;
+      z-index: 1 !important;
       width: 100% !important;
       max-width: 100% !important;
       margin: 0 !important;
-      padding: 0 !important;
+      padding: 7mm !important;
+      box-sizing: border-box !important;
       background: ${bg} !important;
     }
     thead { display: table-header-group !important; }

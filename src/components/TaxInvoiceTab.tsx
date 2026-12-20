@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Trash2,
@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
   X,
   Check,
+  Palette,
 } from 'lucide-react';
 import type { SavedSaleOrderRecord } from '../types/priceMaster';
 import {
@@ -28,17 +29,22 @@ import type {
 } from '../lib/erpStore';
 import { exportExactPrintDomToVectorPdf } from '../lib/quotationPdfExport';
 import { normalizeWhatsAppPhone } from '../lib/whatsappApi';
+import { EstimationThemeModal } from './EstimationThemeModal';
+import {
+  ESTIMATION_THEME_EVENT,
+  loadEstimationThemePreferences,
+  resolveEstimationTheme,
+  saveEstimationThemePreferences,
+} from '../lib/estimationThemes';
+import type { EstimationThemePreferences } from '../lib/estimationThemes';
 
-export const DEFAULT_TAX_INVOICE_TERMS = `Description
-QUOTATION Company T&C*
--We are using 16 gauge (120GSM) TATA GI sheets.
--Life time warrenty
--Inorder to initiate the project we require 60% of the total project cost as the advance payment.
--We use 4"x21/2" frame size on normal windows.
--We will deliver the product within 15 days from the date of advance payment.
--We use (20 mm) Appolo square pipe on this project.
--We use 10mm L shaped TATA GI,16 Gauge glass beedings.
--All the hinges are made of good quality stainless steel hinges with top and bottom welded.`;
+export const DEFAULT_TAX_INVOICE_TERMS = `Material Specification: All fabrication work will be carried out using 16 Gauge (120 GSM) Tata GI Sheets.
+Advance Payment: A 60% advance payment of the total order value is required upon order confirmation, with the balance payable before dispatch.
+Frame Specification: Standard window frames will be fabricated using 4" × 2½" sections unless otherwise specified.
+Glass Beading: 10 mm L-shaped Tata GI (16 Gauge) glass beading will be used for secure and neat glass fitting.
+Hinges: All hinges will be premium quality stainless steel, properly welded at both top and bottom for maximum durability.
+Modifications & Extra Scope: Any additional work, modifications, or deviations from the agreed scope will be charged additionally upon client approval.
+Validity: This quotation is valid for a period of 7 days from the date of issue.`;
 
 export interface TaxInvoiceDraft {
   invoiceNo: string;
@@ -128,6 +134,8 @@ export const createEmptyTaxInvoiceItem = (
 ): ErpTaxInvoiceItem => ({
   id: `inv-row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
   name: '',
+  width: 0,
+  height: 0,
   widthHeightText: '',
   qty: 1,
   unit: 'Nos',
@@ -160,7 +168,7 @@ export const createDefaultTaxInvoiceDraft = (
   invoiceDate: new Date().toISOString().slice(0, 10),
   paymentType: 'Cash',
   receivedAmount: 0,
-  termsTitle: 'Sale Invoice',
+  termsTitle: 'T01 - Terms & Conditions',
   termsDescription: DEFAULT_TAX_INVOICE_TERMS,
   discountPct: 0,
   discountAmt: 0,
@@ -174,11 +182,14 @@ export const saleOrderToTaxInvoiceDraft = (
   existingInvoices: ErpTaxInvoice[]
 ): TaxInvoiceDraft => {
   const items: ErpTaxInvoiceItem[] = (order.items || []).map((it) => {
-    const wh =
-      it.widthHeightText ||
-      (it.width && it.height ? `${it.width}x${it.height}` : '');
+    const whParts = (it.widthHeightText || '').split(/[x×*]/i).map((p) => parseFloat(p.trim()));
+    const w = Number(it.width) || (Number.isFinite(whParts[0]) ? whParts[0] : 0);
+    const h = Number(it.height) || (Number.isFinite(whParts[1]) ? whParts[1] : 0);
+    const wh = it.widthHeightText || (w && h ? `${w} × ${h}` : '');
     return createEmptyTaxInvoiceItem({
       name: it.name || '',
+      width: w,
+      height: h,
       widthHeightText: wh,
       qty: Number(it.qty) || 1,
       unit: it.unit || 'Nos',
@@ -202,7 +213,7 @@ export const saleOrderToTaxInvoiceDraft = (
     invoiceDate: new Date().toISOString().slice(0, 10),
     paymentType: order.paymentType || 'Cash',
     receivedAmount: Number(order.advancePaid) || 0,
-    termsTitle: 'Sale Invoice',
+    termsTitle: order.termsTitle || 'T01 - Terms & Conditions',
     termsDescription: order.termsDescription?.trim() || DEFAULT_TAX_INVOICE_TERMS,
     discountPct: Number(order.discountPct) || 0,
     discountAmt: Number(order.discountAmt) || 0,
@@ -309,266 +320,551 @@ export const PrintableTaxInvoice: React.FC<PrintableTaxInvoiceProps> = ({
 }) => {
   const activeFirm = getActiveFirm(erpState);
   const settings = getActiveFirmSettings(erpState);
+  const printCfg = settings.saleOrderPrint || settings.print;
   const totals = useMemo(() => computeTaxInvoiceTotals(draft), [draft]);
+  const [themePrefs, setThemePrefs] = useState<EstimationThemePreferences>(() =>
+    loadEstimationThemePreferences()
+  );
+
+  useEffect(() => {
+    const syncTheme = () => setThemePrefs(loadEstimationThemePreferences());
+    window.addEventListener(ESTIMATION_THEME_EVENT, syncTheme);
+    window.addEventListener('storage', syncTheme);
+    return () => {
+      window.removeEventListener(ESTIMATION_THEME_EVENT, syncTheme);
+      window.removeEventListener('storage', syncTheme);
+    };
+  }, []);
+
+  const pdfTheme = resolveEstimationTheme(themePrefs.pdfThemeId, themePrefs);
+  const orientation = themePrefs.pdfOrientation;
+  const isDefaultNmf01 = pdfTheme.id === 'nmf01';
+  const headerCompanyName = (
+    printCfg?.companyName ||
+    activeFirm.name ||
+    'NATIONAL STEEL DOORS & WINDOWS'
+  ).toUpperCase();
   const validItems = draft.items.filter(
     (it) => it.name.trim() || (Number(it.price) || 0) > 0
   );
 
-  const companyName =
-    settings.print?.companyName || activeFirm.name || 'National Steel Doors & Windows';
-  const companyAddress =
-    settings.print?.address ||
-    activeFirm.address ||
-    'Kaalapoot ground, Mavandiyoor - Karekad Road Near karekkad, Valanchery, Kerala 676553';
-  const companyPhone = settings.print?.phoneNumber || activeFirm.phone || '';
-  const companyLogo = settings.print?.companyLogoDataUrl || '';
-
   return (
     <div
+      id="tax-invoice-print-sheet-root"
       ref={printRef}
-      className="bg-white text-slate-900 p-6 max-w-[900px] mx-auto font-sans"
-      style={{ fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif" }}
+      className="nmf-pdf-themed space-y-3.5 p-6 max-w-[900px] mx-auto"
+      style={{
+        backgroundColor: pdfTheme.isDark ? pdfTheme.pageBg : '#ffffff',
+        color: pdfTheme.textColor,
+        fontFamily: pdfTheme.fontFamily,
+        fontSize: `${pdfTheme.fontSize}px`,
+      }}
     >
-      {/* Top Centered Title */}
-      <div className="text-center text-base font-extrabold text-slate-900 mb-2">
-        Tax Invoice
+      <style>{`@media print { @page { size: A4 ${orientation}; margin: 7mm; } }`}</style>
+
+      {/* Header — Exact Same Themed Layout as Sale Order */}
+      <div
+        className={`flex items-center justify-between pb-2.5 ${
+          isDefaultNmf01 ? 'border-b-2' : 'px-4 py-3 rounded-xl border'
+        }`}
+        style={
+          isDefaultNmf01
+            ? { borderColor: pdfTheme.secondary }
+            : {
+                backgroundColor: pdfTheme.headerBg,
+                color: pdfTheme.headerText,
+                borderColor: pdfTheme.borderColor,
+              }
+        }
+      >
+        <div className="flex items-center gap-3">
+          {printCfg?.showCompanyLogo && printCfg?.companyLogoDataUrl && (
+            <img
+              src={printCfg.companyLogoDataUrl}
+              alt="Company Logo"
+              className="h-12 max-w-[110px] object-contain rounded"
+            />
+          )}
+          <div>
+            <h1
+              className="text-2xl font-extrabold m-0"
+              style={{ color: isDefaultNmf01 ? pdfTheme.textColor : pdfTheme.headerText }}
+            >
+              Tax Invoice
+            </h1>
+            <div
+              className="text-xs mt-0.5"
+              style={{
+                color: isDefaultNmf01 ? pdfTheme.mutedText : pdfTheme.headerText,
+                opacity: isDefaultNmf01 ? 1 : 0.85,
+              }}
+            >
+              Invoice No.: {draft.invoiceNo}
+              {draft.sourceOrderNo ? ` • Ref Order: ${draft.sourceOrderNo}` : ''}
+            </div>
+          </div>
+        </div>
+        <div className="text-right max-w-[60%]">
+          {(printCfg?.showCompanyName ?? true) && (
+            <div
+              className="text-lg font-extrabold leading-tight"
+              style={{ color: isDefaultNmf01 ? pdfTheme.textColor : pdfTheme.headerText }}
+            >
+              {headerCompanyName}
+            </div>
+          )}
+          {(printCfg?.showAddress ?? true) && (printCfg?.address || activeFirm.address)?.trim() && (
+            <div
+              className="text-[10.5px] leading-snug mt-0.5"
+              style={{
+                color: isDefaultNmf01 ? pdfTheme.mutedText : pdfTheme.headerText,
+                opacity: isDefaultNmf01 ? 1 : 0.9,
+              }}
+            >
+              {printCfg?.address || activeFirm.address}
+            </div>
+          )}
+          <div
+            className="text-[10.5px] mt-0.5 flex flex-wrap justify-end gap-x-3 gap-y-0.5"
+            style={{
+              color: isDefaultNmf01 ? pdfTheme.mutedText : pdfTheme.headerText,
+              opacity: isDefaultNmf01 ? 1 : 0.85,
+            }}
+          >
+            {(printCfg?.showPhoneNumber ?? true) && (printCfg?.phoneNumber || activeFirm.phone)?.trim() && (
+              <span>Ph: {printCfg?.phoneNumber || activeFirm.phone}</span>
+            )}
+            {printCfg?.showEmail && printCfg?.email?.trim() && <span>{printCfg.email}</span>}
+            {printCfg?.showTinOnSale && printCfg?.tinOnSale?.trim() && (
+              <span>TIN/GST: {printCfg.tinOnSale}</span>
+            )}
+            <span>Date: {fmtDateDMY(draft.invoiceDate)}</span>
+          </div>
+        </div>
       </div>
 
-      {/* Main Bordered Frame */}
-      <div className="border border-slate-500">
-        {/* Company Header */}
-        <div className="flex items-start justify-between p-4 border-b border-slate-400">
-          <div className="shrink-0">
-            {companyLogo ? (
-              <img
-                src={companyLogo}
-                alt={companyName}
-                className="h-16 w-24 object-contain"
-              />
-            ) : (
-              <div className="h-16 w-20 bg-slate-500 text-white text-xs font-bold flex items-center justify-center">
-                LOGO
-              </div>
-            )}
+      {/* Bill To / Payment Details Box — Exact Same as Sale Order */}
+      <div
+        className="grid grid-cols-2 gap-4 text-xs border rounded-lg px-3 py-2.5"
+        style={{
+          backgroundColor: pdfTheme.tableStripeBg,
+          borderColor: pdfTheme.borderColor,
+        }}
+      >
+        <div>
+          <div className="text-[10px] font-bold uppercase" style={{ color: pdfTheme.mutedText }}>
+            Bill To / Party
           </div>
-          <div className="text-right leading-snug">
-            <div className="text-xl font-extrabold text-slate-900">{companyName}</div>
-            {companyAddress && (
-              <div className="text-[11px] text-slate-700 mt-0.5 max-w-[460px] ml-auto">
-                {companyAddress}
-              </div>
-            )}
-            {companyPhone && (
-              <div className="text-[11px] text-slate-700 mt-0.5">
-                Phone no.: {companyPhone}
-              </div>
-            )}
+          <div className="font-bold text-sm" style={{ color: pdfTheme.textColor }}>
+            {draft.client || 'Walk-in Client'}
+          </div>
+          {draft.phone && (
+            <div className="font-mono" style={{ color: pdfTheme.textColor }}>
+              Phone: {draft.phone}
+            </div>
+          )}
+          {draft.location && (
+            <div style={{ color: pdfTheme.mutedText }}>Address: {draft.location}</div>
+          )}
+        </div>
+        <div className="text-right">
+          <div className="text-[10px] font-bold uppercase" style={{ color: pdfTheme.mutedText }}>
+            Payment Details
+          </div>
+          <div className="font-bold" style={{ color: pdfTheme.textColor }}>
+            Type: {draft.saleMode} ({draft.paymentType || 'Cash'})
+          </div>
+          <div className="text-[11px] font-mono mt-0.5" style={{ color: pdfTheme.mutedText }}>
+            Status: {totals.balanceDue <= 0 ? 'Fully Paid' : `Balance ₹${fmtINR(totals.balanceDue)}`}
           </div>
         </div>
+      </div>
 
-        {/* Blue Split Bar: Bill To | Invoice Details */}
-        <div
-          className="grid grid-cols-2 text-white text-xs font-bold"
-          style={{ backgroundColor: '#4f83e3' }}
-        >
-          <div className="px-3 py-1.5 border-r border-blue-300/60">Bill To</div>
-          <div className="px-3 py-1.5 text-right">Invoice Details</div>
-        </div>
-
-        {/* Bill To & Invoice Details Content */}
-        <div className="grid grid-cols-2 text-xs border-b border-slate-400">
-          <div className="px-3 py-2 border-r border-slate-400 space-y-0.5">
-            <div className="font-extrabold text-slate-900 text-sm">
-              {draft.client || 'Walk-in Client'}
-            </div>
-            {draft.phone && (
-              <div className="text-slate-700">Contact No. : {draft.phone}</div>
-            )}
-            {draft.location && (
-              <div className="text-slate-600">{draft.location}</div>
-            )}
-          </div>
-          <div className="px-3 py-2 text-right space-y-0.5">
-            <div className="text-slate-800">
-              <span className="font-semibold">Invoice No. : </span>
-              <span className="font-bold">{draft.invoiceNo}</span>
-            </div>
-            <div className="text-slate-800">
-              <span className="font-semibold">Date : </span>
-              <span>{fmtDateDMY(draft.invoiceDate)}</span>
-            </div>
-            {draft.sourceOrderNo && (
-              <div className="text-[11px] text-slate-500">
-                Ref Order : {draft.sourceOrderNo}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Items Table */}
-        <table className="w-full text-xs border-collapse">
-          <thead>
-            <tr className="text-white font-bold" style={{ backgroundColor: '#4f83e3' }}>
-              <th className="px-2 py-1.5 text-left border-r border-blue-300/50 w-8">#</th>
-              <th className="px-2.5 py-1.5 text-left border-r border-blue-300/50">Item name</th>
-              <th className="px-2 py-1.5 text-right border-r border-blue-300/50 w-24">WidthxHeight</th>
-              <th className="px-2 py-1.5 text-right border-r border-blue-300/50 w-16">Quantity</th>
-              <th className="px-2 py-1.5 text-right border-r border-blue-300/50 w-16">Unit</th>
-              <th className="px-2 py-1.5 text-right border-r border-blue-300/50 w-24">Price/ Unit</th>
-              <th className="px-2 py-1.5 text-right border-r border-blue-300/50 w-32">Discount</th>
-              <th className="px-2 py-1.5 text-right w-24">Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {validItems.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="px-3 py-6 text-center text-slate-400">
-                  No items added
-                </td>
-              </tr>
-            ) : (
-              validItems.map((it, idx) => {
-                const qty = Math.max(0, Number(it.qty) || 0);
-                const price = Math.max(0, Number(it.price) || 0);
-                const gross = qty * price;
-                const discAmt =
-                  Number(it.discountAmt) > 0
-                    ? Math.min(gross, Number(it.discountAmt))
-                    : Number(it.discountPct) > 0
-                    ? Number(((gross * Number(it.discountPct)) / 100).toFixed(2))
-                    : 0;
-                const discPct =
-                  gross > 0 && discAmt > 0
-                    ? Number(((discAmt / gross) * 100).toFixed(3))
-                    : Number(it.discountPct) || 0;
-                const amt = Math.max(0, gross - discAmt);
-
-                return (
-                  <tr key={it.id} className="border-b border-slate-300">
-                    <td className="px-2 py-1.5 border-r border-slate-300 text-slate-700">{idx + 1}</td>
-                    <td className="px-2.5 py-1.5 border-r border-slate-300 font-bold text-slate-900">
-                      {it.name}
-                    </td>
-                    <td className="px-2 py-1.5 border-r border-slate-300 text-right font-mono text-slate-700">
-                      {it.widthHeightText || '—'}
-                    </td>
-                    <td className="px-2 py-1.5 border-r border-slate-300 text-right font-mono">
-                      {qty}
-                    </td>
-                    <td className="px-2 py-1.5 border-r border-slate-300 text-right text-slate-700">
-                      {it.unit || 'Nos'}
-                    </td>
-                    <td className="px-2 py-1.5 border-r border-slate-300 text-right font-mono">
-                      ₹ {fmtINR(price)}
-                    </td>
-                    <td className="px-2 py-1.5 border-r border-slate-300 text-right font-mono text-slate-700">
-                      {discAmt > 0 ? `₹ ${fmtINR(discAmt)} (${discPct}%)` : '₹ 0.00'}
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-mono font-semibold text-slate-900">
-                      ₹ {fmtINR(amt)}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-            {/* Total Row */}
-            <tr className="border-b border-slate-400 font-extrabold bg-slate-50/40">
-              <td className="px-2 py-1.5 border-r border-slate-300" />
-              <td className="px-2.5 py-1.5 border-r border-slate-300 text-slate-900">Total</td>
-              <td className="px-2 py-1.5 border-r border-slate-300" />
-              <td className="px-2 py-1.5 border-r border-slate-300 text-right font-mono">
-                {totals.totalQty}
-              </td>
-              <td className="px-2 py-1.5 border-r border-slate-300" />
-              <td className="px-2 py-1.5 border-r border-slate-300" />
-              <td className="px-2 py-1.5 border-r border-slate-300 text-right font-mono">
-                ₹ {fmtINR(totals.totalItemDiscount)}
-              </td>
-              <td className="px-2 py-1.5 text-right font-mono">
-                ₹ {fmtINR(totals.subtotal)}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-
-        {/* Split Lower Section: Invoice Amount In Words (Left) | Amounts Box (Right) */}
-        <div className="grid grid-cols-2 border-b border-slate-400">
-          {/* Left Side */}
-          <div className="border-r border-slate-400 flex flex-col justify-end">
-            {draft.description && (
-              <div className="px-3 py-2 text-[11px] text-slate-600">
-                <span className="font-bold text-slate-700">Note: </span>
-                {draft.description}
-              </div>
-            )}
-            <div
-              className="text-white text-xs font-bold text-center py-1.5 px-3"
-              style={{ backgroundColor: '#4f83e3' }}
+      {/* Items Table — Exact Same as Sale Order */}
+      <table className="w-full border-collapse text-xs">
+        <thead>
+          <tr
+            style={{
+              backgroundColor: pdfTheme.tableHeaderBg,
+              color: pdfTheme.tableHeaderText,
+            }}
+          >
+            <th
+              className="px-2 py-2 text-center"
+              style={{ border: `1px solid ${pdfTheme.borderColor}`, color: pdfTheme.tableHeaderText }}
             >
+              #
+            </th>
+            <th
+              className="px-2.5 py-2 text-left"
+              style={{ border: `1px solid ${pdfTheme.borderColor}`, color: pdfTheme.tableHeaderText }}
+            >
+              Item
+            </th>
+            <th
+              className="px-2 py-2 text-center"
+              style={{ border: `1px solid ${pdfTheme.borderColor}`, color: pdfTheme.tableHeaderText }}
+            >
+              Width (CM)
+            </th>
+            <th
+              className="px-2 py-2 text-center"
+              style={{ border: `1px solid ${pdfTheme.borderColor}`, color: pdfTheme.tableHeaderText }}
+            >
+              Height (CM)
+            </th>
+            <th
+              className="px-2 py-2 text-center"
+              style={{ border: `1px solid ${pdfTheme.borderColor}`, color: pdfTheme.tableHeaderText }}
+            >
+              Qty
+            </th>
+            <th
+              className="px-2 py-2 text-center"
+              style={{ border: `1px solid ${pdfTheme.borderColor}`, color: pdfTheme.tableHeaderText }}
+            >
+              Unit
+            </th>
+            <th
+              className="px-2 py-2 text-right"
+              style={{ border: `1px solid ${pdfTheme.borderColor}`, color: pdfTheme.tableHeaderText }}
+            >
+              Price/Unit (₹)
+            </th>
+            <th
+              className="px-2 py-2 text-right"
+              style={{ border: `1px solid ${pdfTheme.borderColor}`, color: pdfTheme.tableHeaderText }}
+            >
+              Discount
+            </th>
+            <th
+              className="px-2 py-2 text-right"
+              style={{ border: `1px solid ${pdfTheme.borderColor}`, color: pdfTheme.tableHeaderText }}
+            >
+              Amount (₹)
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {validItems.length === 0 ? (
+            <tr>
+              <td
+                colSpan={9}
+                className="px-3 py-6 text-center"
+                style={{ border: `1px solid ${pdfTheme.borderColor}`, color: pdfTheme.mutedText }}
+              >
+                No items added
+              </td>
+            </tr>
+          ) : (
+            validItems.map((row, idx) => {
+              const qty = Math.max(0, Number(row.qty) || 0);
+              const price = Math.max(0, Number(row.price) || 0);
+              const gross = qty * price;
+              const discAmt =
+                Number(row.discountAmt) > 0
+                  ? Math.min(gross, Number(row.discountAmt))
+                  : Number(row.discountPct) > 0
+                  ? Number(((gross * Number(row.discountPct)) / 100).toFixed(2))
+                  : 0;
+              const net = Math.max(0, gross - discAmt);
+
+              return (
+                <tr
+                  key={row.id}
+                  style={{
+                    backgroundColor: idx % 2 === 1 ? pdfTheme.tableStripeBg : pdfTheme.cardBg,
+                  }}
+                >
+                  <td
+                    className="px-2 py-1.5 text-center align-top"
+                    style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+                  >
+                    {idx + 1}
+                  </td>
+                  <td
+                    className="px-2.5 py-1.5 font-semibold align-top"
+                    style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+                  >
+                    {row.name || '—'}
+                  </td>
+                  <td
+                    className="px-2 py-1.5 text-center font-mono align-top"
+                    style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+                  >
+                    {row.width || (row.widthHeightText ? row.widthHeightText.split(/[x×*]/i)[0]?.trim() : '—') || '—'}
+                  </td>
+                  <td
+                    className="px-2 py-1.5 text-center font-mono align-top"
+                    style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+                  >
+                    {row.height || (row.widthHeightText ? row.widthHeightText.split(/[x×*]/i)[1]?.trim() : '—') || '—'}
+                  </td>
+                  <td
+                    className="px-2 py-1.5 text-center font-mono font-bold align-top"
+                    style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+                  >
+                    {qty}
+                  </td>
+                  <td
+                    className="px-2 py-1.5 text-center align-top"
+                    style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+                  >
+                    {row.unit || 'NOS'}
+                  </td>
+                  <td
+                    className="px-2 py-1.5 text-right font-mono align-top"
+                    style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+                  >
+                    {fmtINR(price)}
+                  </td>
+                  <td
+                    className="px-2 py-1.5 text-right font-mono align-top"
+                    style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+                  >
+                    {fmtINR(discAmt)}
+                  </td>
+                  <td
+                    className="px-2 py-1.5 text-right font-mono font-bold align-top"
+                    style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+                  >
+                    {fmtINR(net)}
+                  </td>
+                </tr>
+              );
+            })
+          )}
+        </tbody>
+        <tfoot>
+          <tr
+            className="font-bold"
+            style={{
+              backgroundColor: pdfTheme.tableStripeBg,
+              color: pdfTheme.textColor,
+            }}
+          >
+            <th
+              colSpan={4}
+              className="px-2.5 py-2 text-right"
+              style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+            >
+              TOTAL
+            </th>
+            <th
+              className="px-2 py-2 text-center font-mono"
+              style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+            >
+              {validItems.reduce((s, r) => s + (Number(r.qty) || 0), 0)}
+            </th>
+            <th
+              colSpan={2}
+              className="px-2 py-2"
+              style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+            />
+            <th
+              className="px-2 py-2 text-right font-mono"
+              style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+            >
+              ₹{fmtINR(totals.totalItemDiscount)}
+            </th>
+            <th
+              className="px-2 py-2 text-right font-mono"
+              style={{ border: `1px solid ${pdfTheme.borderColor}` }}
+            >
+              ₹{fmtINR(totals.subtotal)}
+            </th>
+          </tr>
+        </tfoot>
+      </table>
+
+      {/* Terms + Amount In Words + Amount Summary — Exact Same as Sale Order */}
+      <div className="grid grid-cols-12 gap-3 pt-1" style={{ breakInside: 'avoid' }}>
+        <div
+          className="col-span-8 border rounded-lg px-3.5 py-2.5 space-y-2"
+          style={{ backgroundColor: pdfTheme.cardBg, borderColor: pdfTheme.borderColor }}
+        >
+          <div className="pb-1.5 border-b" style={{ borderColor: pdfTheme.borderColor }}>
+            <div className="text-[10px] font-bold uppercase" style={{ color: pdfTheme.mutedText }}>
               Invoice Amount In Words
             </div>
-            <div className="px-3 py-2 text-xs text-slate-800 text-center font-medium">
+            <div className="text-xs font-bold mt-0.5" style={{ color: pdfTheme.textColor }}>
               {amountToIndianWords(totals.grandTotal)}
             </div>
           </div>
 
-          {/* Right Side: Amounts */}
-          <div className="text-xs">
-            <div
-              className="text-white font-bold py-1.5 px-3"
-              style={{ backgroundColor: '#4f83e3' }}
-            >
-              Amounts
-            </div>
-            <div className="divide-y divide-slate-200">
-              <div className="flex items-center justify-between px-3 py-1.5">
-                <span className="text-slate-700">Sub Total</span>
-                <span className="font-mono">₹ {fmtINR(totals.subtotal)}</span>
-              </div>
-              {totals.orderDiscAmt > 0 && (
-                <div className="flex items-center justify-between px-3 py-1.5">
-                  <span className="text-slate-700">Discount</span>
-                  <span className="font-mono text-rose-600">- ₹ {fmtINR(totals.orderDiscAmt)}</span>
-                </div>
-              )}
-              {draft.roundOff && totals.roundOffDiff !== 0 && (
-                <div className="flex items-center justify-between px-3 py-1.5">
-                  <span className="text-slate-700">Round Off</span>
-                  <span className="font-mono">
-                    {totals.roundOffDiff > 0 ? `+₹ ${fmtINR(totals.roundOffDiff)}` : `-₹ ${fmtINR(Math.abs(totals.roundOffDiff))}`}
-                  </span>
-                </div>
-              )}
-              <div className="flex items-center justify-between px-3 py-1.5 font-extrabold text-slate-900">
-                <span>Total</span>
-                <span className="font-mono">₹ {fmtINR(totals.grandTotal)}</span>
-              </div>
-              <div className="flex items-center justify-between px-3 py-1.5">
-                <span className="text-slate-700">Received</span>
-                <span className="font-mono">₹ {fmtINR(totals.receivedAmount)}</span>
-              </div>
-              <div className="flex items-center justify-between px-3 py-1.5">
-                <span className="text-slate-700">Balance</span>
-                <span className="font-mono font-bold">₹ {fmtINR(totals.balanceDue)}</span>
-              </div>
-              <div className="flex items-center justify-between px-3 py-1.5">
-                <span className="text-slate-700">You Saved</span>
-                <span className="font-mono">₹ {fmtINR(totals.youSaved)}</span>
-              </div>
-            </div>
+          <div className="font-bold text-xs" style={{ color: pdfTheme.primary }}>
+            {draft.termsTitle || 'T01 - Terms & Conditions'}
           </div>
+          {(() => {
+            const rawLines = (draft.termsDescription || DEFAULT_TAX_INVOICE_TERMS)
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter(Boolean)
+              .filter((l) => !/^description$/i.test(l) && !/^quotation company t&c\*?$/i.test(l))
+              .map((l) => l.replace(/^\d+[\.\)]\s*/, '').replace(/^[-•]\s*/, ''));
+            return (
+              <ol
+                className="list-decimal pl-4 space-y-1 text-[10.5px] leading-snug m-0"
+                style={{ color: pdfTheme.textColor }}
+              >
+                {rawLines.map((line, i) => {
+                  const colonIdx = line.indexOf(':');
+                  const hasBoldPrefix = colonIdx > 0 && colonIdx <= 34;
+                  return (
+                    <li key={i} className="leading-snug">
+                      {hasBoldPrefix ? (
+                        <>
+                          <strong className="font-bold">{line.slice(0, colonIdx + 1)}</strong>
+                          {line.slice(colonIdx + 1)}
+                        </>
+                      ) : (
+                        line
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            );
+          })()}
+          {draft.description.trim() && (
+            <div className="pt-1.5 border-t" style={{ borderColor: pdfTheme.borderColor }}>
+              <div className="font-bold text-[10px] mb-0.5 text-black">
+                Additional Notes:
+              </div>
+              <div className="text-[10px] whitespace-pre-wrap leading-snug">
+                {draft.description.split('\n').map((line, idx) => {
+                  if (line.trim().toLowerCase().startsWith('cutting type:')) {
+                    const colonIdx = line.indexOf(':');
+                    const labelPart = line.slice(0, colonIdx + 1);
+                    const valuePart = line.slice(colonIdx + 1);
+                    return (
+                      <div key={idx}>
+                        <span className="text-black font-bold">{labelPart}</span>
+                        <span className="text-red-600 font-semibold">{valuePart}</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={idx} className="text-red-600 font-semibold">
+                      {line || '\u00A0'}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {draft.imageDataUrl && (
+            <div className="pt-1.5">
+              <img
+                src={draft.imageDataUrl}
+                alt="Attached reference"
+                className="max-h-28 rounded border"
+                style={{ borderColor: pdfTheme.borderColor }}
+              />
+            </div>
+          )}
         </div>
 
-        {/* Full-Width Terms and Conditions */}
-        <div>
-          <div
-            className="text-white text-xs font-bold py-1.5 px-3"
-            style={{ backgroundColor: '#4f83e3' }}
-          >
-            Terms and Conditions
+        <div
+          className="col-span-4 border rounded-lg px-3 py-2.5 space-y-1.5 text-xs text-right flex flex-col justify-between"
+          style={{ backgroundColor: pdfTheme.cardBg, borderColor: pdfTheme.borderColor }}
+        >
+          <div className="space-y-1.5">
+            <div
+              className="font-bold text-xs border-b pb-1"
+              style={{ borderColor: pdfTheme.borderColor, color: pdfTheme.primary }}
+            >
+              Amount Summary
+            </div>
+            <div className="flex justify-between">
+              <span>Subtotal:</span>
+              <span className="font-mono font-bold">₹{fmtINR(totals.subtotal)}</span>
+            </div>
+            {totals.orderDiscAmt > 0 && (
+              <div className="flex justify-between text-rose-600">
+                <span>
+                  Discount{draft.discountPct > 0 ? ` (${draft.discountPct}%)` : ''}:
+                </span>
+                <span className="font-mono">-₹{fmtINR(totals.orderDiscAmt)}</span>
+              </div>
+            )}
+            {draft.roundOff && totals.roundOffDiff !== 0 && (
+              <div className="flex justify-between" style={{ color: pdfTheme.mutedText }}>
+                <span>Round Off:</span>
+                <span className="font-mono">
+                  {totals.roundOffDiff >= 0 ? '+' : ''}
+                  {totals.roundOffDiff.toFixed(2)}
+                </span>
+              </div>
+            )}
           </div>
-          <div className="px-3 py-2.5 text-[11px] text-slate-800 whitespace-pre-line leading-relaxed">
-            {draft.termsDescription || DEFAULT_TAX_INVOICE_TERMS}
+
+          <div className="space-y-1.5">
+            <div
+              className="border rounded px-2.5 py-2"
+              style={{
+                backgroundColor: pdfTheme.grandTotalBg,
+                borderColor: pdfTheme.borderColor,
+              }}
+            >
+              <div
+                className="text-[9.5px] font-bold uppercase"
+                style={{ color: pdfTheme.grandTotalLabel }}
+              >
+                Grand Total
+              </div>
+              <div
+                className="text-lg font-black font-mono"
+                style={{ color: pdfTheme.grandTotalText }}
+              >
+                ₹ {fmtINR(totals.grandTotal)}
+              </div>
+            </div>
+            <div className="flex justify-between text-[11px] font-mono text-emerald-700 pt-0.5">
+              <span>Received:</span>
+              <span className="font-bold">₹{fmtINR(totals.receivedAmount)}</span>
+            </div>
+            <div
+              className="flex justify-between text-[11px] font-mono font-bold text-amber-800 border-t pt-1"
+              style={{ borderColor: pdfTheme.borderColor }}
+            >
+              <span>Balance Due:</span>
+              <span>₹{fmtINR(totals.balanceDue)}</span>
+            </div>
+            {totals.youSaved > 0 && (
+              <div className="flex justify-between text-[10.5px] font-mono text-emerald-700">
+                <span>You Saved:</span>
+                <span>₹{fmtINR(totals.youSaved)}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Signature Footer — Exact Same as Sale Order */}
+      <div
+        className="grid grid-cols-2 gap-8 pt-3 mt-2 border-t text-xs"
+        style={{ borderColor: pdfTheme.borderColor, breakInside: 'avoid' }}
+      >
+        <div>
+          <div className="h-6" />
+          <div
+            className="border-t pt-1 font-semibold text-[11px]"
+            style={{ borderColor: pdfTheme.borderColor, color: pdfTheme.mutedText }}
+          >
+            Customer Acceptance Signature
+          </div>
+        </div>
+        <div className="text-right">
+          <div className="h-6" />
+          <div
+            className="border-t pt-1 font-bold text-[11px]"
+            style={{ borderColor: pdfTheme.borderColor, color: pdfTheme.primary }}
+          >
+            For {headerCompanyName}
+          </div>
+          <div className="text-[10px]" style={{ color: pdfTheme.mutedText }}>
+            Authorized Signatory
           </div>
         </div>
       </div>
@@ -603,7 +899,26 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
   const totals = useMemo(() => computeTaxInvoiceTotals(draft), [draft]);
 
   const [showPreview, setShowPreview] = useState(false);
+  const [showThemeModal, setShowThemeModal] = useState(false);
+  const [themePrefs, setThemePrefs] = useState<EstimationThemePreferences>(() =>
+    loadEstimationThemePreferences()
+  );
   const [showDescBox, setShowDescBox] = useState(Boolean(draft.description));
+
+  useEffect(() => {
+    const syncTheme = () => setThemePrefs(loadEstimationThemePreferences());
+    window.addEventListener(ESTIMATION_THEME_EVENT, syncTheme);
+    window.addEventListener('storage', syncTheme);
+    return () => {
+      window.removeEventListener(ESTIMATION_THEME_EVENT, syncTheme);
+      window.removeEventListener('storage', syncTheme);
+    };
+  }, []);
+
+  const handleUpdateThemePrefs = (next: EstimationThemePreferences) => {
+    setThemePrefs(next);
+    saveEstimationThemePreferences(next);
+  };
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -698,8 +1013,11 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
     );
     saveErpState(nextState);
     onChangeErpState(nextState);
-    onChangeActiveInvoiceId(savedRec.id);
-    showToast(`Saved Tax Invoice ${savedRec.invoiceNo} (₹${fmtINR(savedRec.grandTotal)})!`);
+    // Automatically renew to a fresh blank Tax Invoice with the next Invoice No.
+    onChangeActiveInvoiceId(null);
+    onChangeDraft(createDefaultTaxInvoiceDraft(nextInvoices));
+    setShowDescBox(false);
+    showToast(`Saved Tax Invoice ${savedRec.invoiceNo} (₹${fmtINR(savedRec.grandTotal)}) — Ready for next invoice!`);
   };
 
   const handleDownloadPdf = async () => {
@@ -707,13 +1025,29 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
     setShowPreview(true);
     await new Promise((r) => setTimeout(r, 150));
     try {
-      if (printRef.current) {
-        const safeClient = (draft.client || 'Client').replace(/[^a-zA-Z0-9_-]+/g, '_');
-        await exportExactPrintDomToVectorPdf(
-          printRef.current,
-          `Tax_Invoice_${draft.invoiceNo}_${safeClient}.pdf`
-        );
-        showToast(`Downloaded Tax Invoice ${draft.invoiceNo} PDF!`);
+      const pdfTheme = resolveEstimationTheme(themePrefs.pdfThemeId, themePrefs);
+      const safeClient = (draft.client || 'Client').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const fileName = `Tax_Invoice_${draft.invoiceNo}_${safeClient}.pdf`;
+      const pdfBytes = await exportExactPrintDomToVectorPdf({
+        elementId: 'tax-invoice-print-sheet-root',
+        fileName,
+        orientation: themePrefs.pdfOrientation,
+        backgroundColor: pdfTheme.isDark ? pdfTheme.pageBg : '#ffffff',
+      });
+      if (pdfBytes) {
+        const blob = new Blob([pdfBytes as unknown as BlobPart], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast(`Downloaded ${fileName}!`);
+      } else {
+        showToast('Vector PDF service unavailable — opening Print dialog.');
+        window.print();
       }
     } catch {
       showToast('PDF download failed. Try Print → Save as PDF.');
@@ -739,7 +1073,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
   return (
     <div className="min-h-screen bg-[#f4f7fc] text-slate-900 flex flex-col">
       {toast && (
-        <div className="fixed top-4 right-4 z-[80] px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold shadow-xl flex items-center gap-2">
+        <div className="fixed bottom-5 left-5 z-[80] px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold shadow-xl flex items-center gap-2">
           <Check className="h-4 w-4 text-emerald-400" />
           {toast}
         </div>
@@ -751,34 +1085,60 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
           <span className="text-base font-extrabold text-slate-900">Sale</span>
           <span className="h-5 w-px bg-slate-200" />
           {/* Credit / Cash Toggle */}
-          <div className="inline-flex items-center gap-2 text-xs font-bold">
-            <span className={draft.saleMode === 'Credit' ? 'text-blue-600' : 'text-slate-400'}>
-              Credit
-            </span>
+          <div className="inline-flex items-center gap-2 text-xs font-bold select-none">
             <button
               type="button"
+              onClick={() =>
+                onChangeDraft((prev) => ({
+                  ...prev,
+                  saleMode: 'Credit',
+                  receivedAmount: prev.saleMode === 'Cash' ? 0 : prev.receivedAmount,
+                }))
+              }
+              className={`cursor-pointer transition-colors ${
+                draft.saleMode === 'Credit' ? 'text-blue-600 font-extrabold' : 'text-slate-400 hover:text-slate-600'
+              }`}
+            >
+              Credit
+            </button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={draft.saleMode === 'Cash'}
               onClick={() => {
                 const nextMode = draft.saleMode === 'Credit' ? 'Cash' : 'Credit';
                 onChangeDraft((prev) => ({
                   ...prev,
                   saleMode: nextMode,
-                  receivedAmount: nextMode === 'Cash' ? totals.grandTotal : prev.receivedAmount,
+                  receivedAmount: nextMode === 'Cash' ? totals.grandTotal : 0,
                 }));
               }}
-              className={`relative w-10 h-5 rounded-full transition-colors ${
-                draft.saleMode === 'Cash' ? 'bg-emerald-500' : 'bg-blue-500'
+              className={`relative inline-flex items-center w-11 h-6 rounded-full transition-colors cursor-pointer ${
+                draft.saleMode === 'Cash' ? 'bg-emerald-500' : 'bg-blue-600'
               }`}
               title="Toggle Credit / Cash Sale"
             >
               <span
-                className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                  draft.saleMode === 'Cash' ? 'translate-x-5' : 'translate-x-0.5'
+                className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                  draft.saleMode === 'Cash' ? 'translate-x-5' : 'translate-x-0'
                 }`}
               />
             </button>
-            <span className={draft.saleMode === 'Cash' ? 'text-emerald-600' : 'text-slate-400'}>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeDraft((prev) => ({
+                  ...prev,
+                  saleMode: 'Cash',
+                  receivedAmount: totals.grandTotal,
+                }))
+              }
+              className={`cursor-pointer transition-colors ${
+                draft.saleMode === 'Cash' ? 'text-emerald-600 font-extrabold' : 'text-slate-400 hover:text-slate-600'
+              }`}
+            >
               Cash
-            </span>
+            </button>
           </div>
           {draft.sourceOrderNo && (
             <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-bold">
@@ -788,6 +1148,15 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
         </div>
 
         <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setShowThemeModal(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition-colors"
+            title="Select Estimation / Invoice Print Theme"
+          >
+            <Palette className="h-3.5 w-3.5" />
+            <span>THEME</span>
+          </button>
           <div className="flex items-center gap-2">
             <div className="h-7 w-7 rounded-full bg-blue-100 text-blue-700 font-black text-xs flex items-center justify-center">
               {(activeFirm.name || 'N').slice(0, 1).toUpperCase()}
@@ -814,7 +1183,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
         {/* Customer & Invoice Details Row */}
         <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-end justify-between gap-4 shadow-xs">
           <div className="flex flex-wrap items-end gap-3 flex-1 min-w-[280px]">
-            <div className="w-64">
+            <div className="w-60">
               <label className="block text-[11px] font-bold text-blue-600 mb-1">
                 Customer *
               </label>
@@ -831,6 +1200,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                     ...prev,
                     client: val,
                     phone: match?.phone || prev.phone,
+                    location: match?.address || prev.location,
                   }));
                 }}
                 placeholder="Enter or select customer..."
@@ -843,7 +1213,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
               </datalist>
             </div>
 
-            <div className="w-44">
+            <div className="w-40">
               <label className="block text-[11px] font-bold text-slate-500 mb-1">
                 Phone No.
               </label>
@@ -853,6 +1223,19 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                 onChange={(e) => updateField('phone', e.target.value)}
                 placeholder="Phone No."
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-800 focus:outline-none focus:border-blue-500"
+              />
+            </div>
+
+            <div className="w-60">
+              <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                Address
+              </label>
+              <input
+                type="text"
+                value={draft.location}
+                onChange={(e) => updateField('location', e.target.value)}
+                placeholder="Billing / Site Address"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:border-blue-500"
               />
             </div>
           </div>
@@ -887,7 +1270,8 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px]">
                   <th className="px-3 py-2.5 text-center border-r border-slate-200 w-10">#</th>
                   <th className="px-3 py-2.5 text-left border-r border-slate-200 min-w-[240px]">ITEM</th>
-                  <th className="px-3 py-2.5 text-left border-r border-slate-200 w-32">WIDTHXHEIGHT</th>
+                  <th className="px-3 py-2.5 text-center border-r border-slate-200 w-24">WIDTH (CM)</th>
+                  <th className="px-3 py-2.5 text-center border-r border-slate-200 w-24">HEIGHT (CM)</th>
                   <th className="px-3 py-2.5 text-right border-r border-slate-200 w-20">QTY</th>
                   <th className="px-3 py-2.5 text-left border-r border-slate-200 w-24">UNIT</th>
                   <th className="px-3 py-2.5 text-right border-r border-slate-200 w-28">PRICE/UNIT</th>
@@ -916,11 +1300,58 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                       </td>
                       <td className="px-2 py-1.5 border-r border-slate-200">
                         <input
-                          type="text"
-                          value={row.widthHeightText}
-                          onChange={(e) => updateItem(row.id, { widthHeightText: e.target.value })}
-                          placeholder="150x135"
-                          className="w-full px-2 py-1 rounded border border-transparent hover:border-slate-200 focus:border-blue-500 focus:outline-none font-mono text-slate-700"
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={
+                            row.width ||
+                            (row.widthHeightText
+                              ? parseFloat(row.widthHeightText.split(/[x×*]/i)[0]?.trim() || '') || ''
+                              : '')
+                          }
+                          onChange={(e) => {
+                            const w = Math.max(0, parseFloat(e.target.value) || 0);
+                            const curH =
+                              row.height ||
+                              (row.widthHeightText
+                                ? parseFloat(row.widthHeightText.split(/[x×*]/i)[1]?.trim() || '') || 0
+                                : 0);
+                            updateItem(row.id, {
+                              width: w,
+                              height: curH,
+                              widthHeightText: `${w} × ${curH}`,
+                            });
+                          }}
+                          placeholder="150"
+                          className="w-full px-2 py-1 rounded border border-transparent hover:border-slate-200 focus:border-blue-500 focus:outline-none text-center font-mono text-slate-700"
+                        />
+                      </td>
+                      <td className="px-2 py-1.5 border-r border-slate-200">
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={
+                            row.height ||
+                            (row.widthHeightText
+                              ? parseFloat(row.widthHeightText.split(/[x×*]/i)[1]?.trim() || '') || ''
+                              : '')
+                          }
+                          onChange={(e) => {
+                            const h = Math.max(0, parseFloat(e.target.value) || 0);
+                            const curW =
+                              row.width ||
+                              (row.widthHeightText
+                                ? parseFloat(row.widthHeightText.split(/[x×*]/i)[0]?.trim() || '') || 0
+                                : 0);
+                            updateItem(row.id, {
+                              width: curW,
+                              height: h,
+                              widthHeightText: `${curW} × ${h}`,
+                            });
+                          }}
+                          placeholder="140"
+                          className="w-full px-2 py-1 rounded border border-transparent hover:border-slate-200 focus:border-blue-500 focus:outline-none text-center font-mono text-slate-700"
                         />
                       </td>
                       <td className="px-2 py-1.5 border-r border-slate-200">
@@ -1036,7 +1467,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
               </tbody>
               <tfoot>
                 <tr className="bg-slate-50 border-t border-slate-200 font-bold text-xs">
-                  <td colSpan={3} className="px-3 py-2">
+                  <td colSpan={4} className="px-3 py-2">
                     <div className="flex items-center justify-between">
                       <button
                         type="button"
@@ -1080,6 +1511,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                 onChange={(e) => updateField('termsTitle', e.target.value)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
               >
+                <option value="T01 - Terms & Conditions">T01 - Terms &amp; Conditions</option>
                 <option value="Sale Invoice">Sale Invoice</option>
                 <option value="Tax Invoice">Tax Invoice</option>
               </select>
@@ -1338,6 +1770,15 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Estimation Theme Selector Modal */}
+      <EstimationThemeModal
+        isOpen={showThemeModal}
+        onClose={() => setShowThemeModal(false)}
+        prefs={themePrefs}
+        onChangePrefs={handleUpdateThemePrefs}
+        onOpenPdfPreview={() => setShowPreview(true)}
+      />
 
       {/* Tax Invoice Preview Modal */}
       {showPreview && (

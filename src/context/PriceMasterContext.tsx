@@ -2,9 +2,11 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import {
   ERP_UPDATE_EVENT,
   loadErpState,
+  saveErpState,
   getActiveUser,
   canUserModifyRecord,
   filterRecordsByOwner,
+  syncCrmLeadStatusOnAdvanceVerified,
 } from '../lib/erpStore';
 import type { ErpUser } from '../lib/erpStore';
 import type {
@@ -690,10 +692,46 @@ export const PriceMasterProvider: React.FC<{ children: React.ReactNode }> = ({ c
         ? savedSaleOrders.find((o) => o.id === input.id)
         : undefined;
 
+      // Prevent duplicate Sale Order creation from the same Estimation or same Order No. (scoped by owner for estNo/orderNo)
+      if (!existing) {
+        const dup = savedSaleOrders.find(
+          (o) =>
+            (input.sourceEstId && o.sourceEstId === input.sourceEstId) ||
+            (o.owner_id === authUser.id &&
+              ((input.sourceEstNo && o.sourceEstNo === input.sourceEstNo) ||
+                ((input.orderNo || '').trim() &&
+                  (o.orderNo || '').trim().toLowerCase() ===
+                    (input.orderNo || '').trim().toLowerCase())))
+        );
+        if (dup) {
+          console.warn('[Duplicate Blocked] Sale Order already exists:', dup.orderNo);
+          return { action: 'updated', saleOrder: dup };
+        }
+      }
+
       // Enforce ownership check on updates: Sales users cannot overwrite another user's order
       if (existing && !canUserModifyRecord(authUser, existing.owner_id)) {
         console.warn('[RBAC] Blocked unauthorized sale order edit attempt by', authUser.id);
         return { action: 'updated', saleOrder: existing };
+      }
+
+      // Lock Admin-verified payments: non-Admin users cannot reduce or clear verified received amounts
+      if (existing && authUser.role !== 'Admin') {
+        const verifiedFloor =
+          existing.paymentHistory && existing.paymentHistory.length > 0
+            ? Number(
+                existing.paymentHistory
+                  .filter((p) => p.verificationStatus === 'verified')
+                  .reduce((s, p) => s + (Number(p.amount) || 0), 0)
+                  .toFixed(2)
+              )
+            : existing.advanceVerificationStatus === 'verified'
+              ? Number(existing.advancePaid) || 0
+              : 0;
+        if (verifiedFloor > 0 && (Number(input.advancePaid) || 0) + 0.01 < verifiedFloor) {
+          console.warn('[RBAC] Blocked non-Admin reduction of verified payment by', authUser.id);
+          return { action: 'updated', saleOrder: existing };
+        }
       }
 
       const action: 'created' | 'updated' = existing ? 'updated' : 'created';
@@ -726,6 +764,14 @@ export const PriceMasterProvider: React.FC<{ children: React.ReactNode }> = ({ c
         savedEstimations,
         savedSaleOrders: nextOrders,
       });
+
+      if (
+        saleOrder.advanceVerificationStatus === 'verified' &&
+        Number(saleOrder.advancePaid) > 0 &&
+        saleOrder.phone
+      ) {
+        syncCrmLeadStatusOnAdvanceVerified(saleOrder.phone, saleOrder.orderNo);
+      }
 
       return { action, saleOrder };
     },
@@ -772,10 +818,18 @@ export const PriceMasterProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const deleteSaleOrderFromDb = useCallback(
     (id: string) => {
-      const authUser = getActiveUser(loadErpState());
+      const freshErpState = loadErpState();
+      const authUser = getActiveUser(freshErpState);
       const target = savedSaleOrders.find((o) => o.id === id);
       if (!target || !canUserModifyRecord(authUser, target.owner_id)) {
         console.warn('[RBAC] Blocked unauthorized sale order delete attempt by', authUser.id);
+        return;
+      }
+      const hasVerifiedPayment =
+        target.advanceVerificationStatus === 'verified' ||
+        (target.paymentHistory || []).some((p) => p.verificationStatus === 'verified');
+      if (hasVerifiedPayment && authUser.role !== 'Admin') {
+        console.warn('[RBAC] Blocked non-Admin deletion of payment-verified sale order by', authUser.id);
         return;
       }
       const nextOrders = savedSaleOrders.filter((o) => o.id !== id);
@@ -790,6 +844,39 @@ export const PriceMasterProvider: React.FC<{ children: React.ReactNode }> = ({ c
         savedEstimations,
         savedSaleOrders: nextOrders,
       });
+
+      // Cascade delete linked Sale Returns, Purchase Returns, and auto Order Base Cost bills
+      const deletedReturnIds = new Set<string>();
+      const nextSaleEntries = (freshErpState.saleEntries || []).filter((e) => {
+        const isLinkedReturn =
+          e.kind === 'sale_return' &&
+          (e.sourceOrderId === target.id ||
+            (Boolean(target.orderNo) &&
+              (e.sourceOrderNo === target.orderNo || e.refNo === `CN-${target.orderNo}`)));
+        if (isLinkedReturn) {
+          deletedReturnIds.add(e.id);
+          return false;
+        }
+        return true;
+      });
+      const nextPurchases = (freshErpState.purchases || []).filter((p) => {
+        if (p.sourceReturnId && deletedReturnIds.has(p.sourceReturnId)) return false;
+        if (p.sourceOrderId === target.id) return false;
+        if (Boolean(target.orderNo) && p.sourceOrderNo === target.orderNo && p.type === 'purchase_return') {
+          return false;
+        }
+        return true;
+      });
+      if (
+        nextSaleEntries.length !== (freshErpState.saleEntries || []).length ||
+        nextPurchases.length !== (freshErpState.purchases || []).length
+      ) {
+        saveErpState({
+          ...freshErpState,
+          saleEntries: nextSaleEntries,
+          purchases: nextPurchases,
+        });
+      }
     },
     [
       savedSaleOrders,

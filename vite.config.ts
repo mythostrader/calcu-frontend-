@@ -117,6 +117,31 @@ const localPdfExportPlugin = (): Plugin => ({
 export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss(), localPdfExportPlugin()],
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 750,
+    rolldownOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
+            return 'vendor-react'
+          }
+          if (id.includes('node_modules/lucide-react/')) {
+            return 'vendor-icons'
+          }
+          if (id.includes('node_modules/@google/genai/')) {
+            return 'vendor-ai'
+          }
+          if (id.includes('node_modules/tesseract.js/')) {
+            return 'vendor-ocr'
+          }
+          if (id.includes('node_modules/@capacitor/')) {
+            return 'vendor-capacitor'
+          }
+        },
+      },
+    },
+  },
   server: {
     host: true,
     port: 5173,
