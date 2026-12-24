@@ -15,6 +15,7 @@ import {
   Filter,
   History,
   MapPin,
+  MoreVertical,
   PackageCheck,
   Pencil,
   Printer,
@@ -136,6 +137,10 @@ function loadDeliveryTracking(): Record<string, DeliveryTrackingRecord> {
   }
 }
 
+export function isSaleOrderAdminVerified(order: SavedSaleOrderRecord): boolean {
+  return order.advanceVerificationStatus === 'verified';
+}
+
 interface SmartDeliveryReportDashboardProps {
   orders: SavedSaleOrderRecord[];
   staffNames?: string[];
@@ -148,7 +153,11 @@ export const SmartDeliveryReportDashboard: React.FC<SmartDeliveryReportDashboard
   onOpenFullDashboard,
 }) => {
   const todayIso = getTodayIso();
-  const trackingMap = useMemo(() => loadDeliveryTracking(), [orders]);
+  const verifiedOrders = useMemo(
+    () => (orders || []).filter(isSaleOrderAdminVerified),
+    [orders]
+  );
+  const trackingMap = useMemo(() => loadDeliveryTracking(), [verifiedOrders]);
   const [reportTab, setReportTab] = useState<'dashboard' | 'center'>('dashboard');
   const [rcFrom, setRcFrom] = useState<string>(() => `${todayIso.slice(0, 7)}-01`);
   const [rcTo, setRcTo] = useState<string>(() => todayIso);
@@ -156,7 +165,7 @@ export const SmartDeliveryReportDashboard: React.FC<SmartDeliveryReportDashboard
   const [rcStatusFilter, setRcStatusFilter] = useState<'all' | 'active' | 'delivered'>('all');
 
   const analytics = useMemo(() => {
-    const total = orders.length;
+    const total = verifiedOrders.length;
     let delivered = 0;
     let onTimeDelivered = 0;
     let overdue = 0;
@@ -179,7 +188,7 @@ export const SmartDeliveryReportDashboard: React.FC<SmartDeliveryReportDashboard
       { location: string; total: number; upcoming: number; finalAlert: number; overdue: number; delivered: number }
     >();
 
-    for (const ord of orders) {
+    for (const ord of verifiedOrders) {
       const tr = trackingMap[ord.id];
       const isDel = Boolean(tr?.delivered);
       const orderAgeDays = Math.max(0, diffDaysFromIso(ord.orderDate, todayIso));
@@ -248,7 +257,7 @@ export const SmartDeliveryReportDashboard: React.FC<SmartDeliveryReportDashboard
       staffList: Array.from(staffMap.values()).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)),
       locationList: Array.from(locMap.values()).sort((a, b) => b.total - a.total),
     };
-  }, [orders, trackingMap, staffNames, todayIso]);
+  }, [verifiedOrders, trackingMap, staffNames, todayIso]);
 
   const handleExportCsv = () => {
     const headers = [
@@ -266,7 +275,7 @@ export const SmartDeliveryReportDashboard: React.FC<SmartDeliveryReportDashboard
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [
       headers.map(esc).join(','),
-      ...orders.map((ord, i) => {
+      ...verifiedOrders.map((ord, i) => {
         const tr = trackingMap[ord.id];
         return [
           i + 1,
@@ -297,7 +306,7 @@ export const SmartDeliveryReportDashboard: React.FC<SmartDeliveryReportDashboard
 
   const rcRows = useMemo(() => {
     const q = rcSearch.trim().toLowerCase();
-    return orders
+    return verifiedOrders
       .filter((ord) => {
         if (rcFrom && ord.orderDate && ord.orderDate < rcFrom) return false;
         if (rcTo && ord.orderDate && ord.orderDate > rcTo) return false;
@@ -330,7 +339,7 @@ export const SmartDeliveryReportDashboard: React.FC<SmartDeliveryReportDashboard
           amount: Number(ord.grandTotal) || 0,
         };
       });
-  }, [orders, trackingMap, rcFrom, rcTo, rcSearch, rcStatusFilter, todayIso]);
+  }, [verifiedOrders, trackingMap, rcFrom, rcTo, rcSearch, rcStatusFilter, todayIso]);
 
   const rcTotalAmount = useMemo(() => rcRows.reduce((s, r) => s + r.amount, 0), [rcRows]);
   const rcAvgAmount = rcRows.length > 0 ? rcTotalAmount / rcRows.length : 0;
@@ -761,26 +770,48 @@ export const SmartDeliveryModule: React.FC<SmartDeliveryModuleProps> = ({
   const [editActualDeliveryDate, setEditActualDeliveryDate] = useState<string>('');
   const [editDueDate, setEditDueDate] = useState<string>('');
   const [staffFilter, setStaffFilter] = useState<string>('all');
+  const [openActionMenu, setOpenActionMenu] = useState<{
+    orderId: string;
+    top?: number;
+    bottom?: number;
+    right: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!openActionMenu) return;
+    const handleClose = () => setOpenActionMenu(null);
+    window.addEventListener('click', handleClose);
+    window.addEventListener('scroll', handleClose, true);
+    return () => {
+      window.removeEventListener('click', handleClose);
+      window.removeEventListener('scroll', handleClose, true);
+    };
+  }, [openActionMenu]);
 
   const erpState = useMemo(() => loadErpState(), []);
   const activeUser = useMemo(() => getActiveUser(erpState), [erpState]);
   const isAdminOrOwner = activeUser.role === 'Admin' || activeUser.role === 'Owner';
+
+  const verifiedSaleOrders = useMemo(
+    () => (savedSaleOrders || []).filter(isSaleOrderAdminVerified),
+    [savedSaleOrders]
+  );
 
   const staffOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const u of erpState.users || []) {
       if (u.name) map.set(u.id, u.name);
     }
-    for (const ord of savedSaleOrders || []) {
+    for (const ord of verifiedSaleOrders) {
       const id = ord.owner_id || ord.salesRep || ord.owner_name;
       const label = ord.salesRep || ord.owner_name;
       if (id && label && !map.has(id)) map.set(id, label);
     }
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [erpState.users, savedSaleOrders]);
+  }, [erpState.users, verifiedSaleOrders]);
 
   const scopedSaleOrders = useMemo(() => {
-    const list = savedSaleOrders || [];
+    const list = verifiedSaleOrders;
     if (!isAdminOrOwner) {
       return list.filter(
         (ord) =>
@@ -800,7 +831,7 @@ export const SmartDeliveryModule: React.FC<SmartDeliveryModuleProps> = ({
       );
     }
     return list;
-  }, [savedSaleOrders, isAdminOrOwner, activeUser, staffFilter, staffOptions]);
+  }, [verifiedSaleOrders, isAdminOrOwner, activeUser, staffFilter, staffOptions]);
 
   const todayIso = getTodayIso();
 
@@ -816,13 +847,13 @@ export const SmartDeliveryModule: React.FC<SmartDeliveryModuleProps> = ({
   // Automatically generate Day 3, Day 7, Day 10, and Day 14 alerts without duplicates
   // and stop scheduled alerts once an order is marked delivered.
   useEffect(() => {
-    if (!savedSaleOrders || savedSaleOrders.length === 0) return;
+    if (verifiedSaleOrders.length === 0) return;
 
     setTrackingMap((prev) => {
       let changed = false;
       const next = { ...prev };
 
-      for (const order of savedSaleOrders) {
+      for (const order of verifiedSaleOrders) {
         const existing: DeliveryTrackingRecord = next[order.id] || {
           orderId: order.id,
           delivered: false,
@@ -872,7 +903,7 @@ export const SmartDeliveryModule: React.FC<SmartDeliveryModuleProps> = ({
 
       return changed ? next : prev;
     });
-  }, [savedSaleOrders, todayIso]);
+  }, [verifiedSaleOrders, todayIso]);
 
   const enrichedRows: EnrichedDeliveryRow[] = useMemo(() => {
     return scopedSaleOrders.map((order) => {
@@ -1485,7 +1516,7 @@ export const SmartDeliveryModule: React.FC<SmartDeliveryModuleProps> = ({
                 onChange={(e) => setStaffFilter(e.target.value)}
                 className="bg-transparent text-xs font-bold text-[#172b4d] focus:outline-none"
               >
-                <option value="all">All Staff ({savedSaleOrders.length})</option>
+                <option value="all">All Staff ({verifiedSaleOrders.length})</option>
                 {staffOptions.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -1846,55 +1877,106 @@ export const SmartDeliveryModule: React.FC<SmartDeliveryModuleProps> = ({
                             <button
                               type="button"
                               onClick={() => handleMarkDelivered(row.order)}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors shadow-xs"
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors shadow-xs whitespace-nowrap cursor-pointer"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
                               <span>Mark Delivered</span>
                             </button>
                           ) : (
-                            <span className="text-[11px] text-emerald-600 font-bold">✓ Done</span>
+                            <span className="text-[11px] text-emerald-600 font-bold whitespace-nowrap">
+                              ✓ Done
+                            </span>
                           )}
                           <button
                             type="button"
-                            onClick={() => openEditModal(row)}
-                            className="p-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-600 border border-amber-200"
-                            title="Edit Delivery / Due Date"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (openActionMenu?.orderId === row.order.id) {
+                                setOpenActionMenu(null);
+                                return;
+                              }
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const openUpward = rect.bottom + 190 > window.innerHeight;
+                              setOpenActionMenu({
+                                orderId: row.order.id,
+                                top: openUpward ? undefined : rect.bottom + 4,
+                                bottom: openUpward ? window.innerHeight - rect.top + 4 : undefined,
+                                right: Math.max(8, window.innerWidth - rect.right),
+                              });
+                            }}
+                            title="More actions"
+                            aria-label="More actions"
+                            className="inline-flex items-center justify-center p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 cursor-pointer"
                           >
-                            <Pencil className="h-3.5 w-3.5" />
+                            <MoreVertical className="h-4 w-4" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedHistoryOrderId(row.order.id)}
-                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200"
-                            title="View Delivery History"
-                          >
-                            <History className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleArchive(row.order, viewMode !== 'archive')}
-                            className={`p-1.5 rounded-lg border transition-colors ${
-                              viewMode === 'archive'
-                                ? 'bg-blue-50 hover:bg-blue-100 text-blue-600 border-blue-200'
-                                : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200'
-                            }`}
-                            title={viewMode === 'archive' ? 'Restore from Archive' : 'Move to Archive'}
-                          >
-                            {viewMode === 'archive' ? (
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            ) : (
-                              <Archive className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                          {onOpenSaleOrder && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenSaleOrder(row.order)}
-                              className="p-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200"
-                              title="Open Original Sales Order"
+                          {openActionMenu?.orderId === row.order.id && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              style={{
+                                position: 'fixed',
+                                top: openActionMenu.top,
+                                bottom: openActionMenu.bottom,
+                                right: openActionMenu.right,
+                              }}
+                              className="w-44 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-50 text-left"
                             >
-                              <Eye className="h-3.5 w-3.5" />
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenActionMenu(null);
+                                  openEditModal(row);
+                                }}
+                                className="w-full px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50 flex items-center gap-2 cursor-pointer"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                Edit Delivery
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenActionMenu(null);
+                                  setSelectedHistoryOrderId(row.order.id);
+                                }}
+                                className="w-full px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-2 cursor-pointer"
+                              >
+                                <History className="h-3.5 w-3.5" />
+                                Delivery History
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenActionMenu(null);
+                                  handleToggleArchive(row.order, viewMode !== 'archive');
+                                }}
+                                className="w-full px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 flex items-center gap-2 cursor-pointer"
+                              >
+                                {viewMode === 'archive' ? (
+                                  <>
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                    Restore from Archive
+                                  </>
+                                ) : (
+                                  <>
+                                    <Archive className="h-3.5 w-3.5" />
+                                    Move to Archive
+                                  </>
+                                )}
+                              </button>
+                              {onOpenSaleOrder && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenActionMenu(null);
+                                    onOpenSaleOrder(row.order);
+                                  }}
+                                  className="w-full px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                  Open Sales Order
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                       </td>

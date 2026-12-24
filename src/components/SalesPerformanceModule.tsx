@@ -49,6 +49,7 @@ import type {
 import type { SavedEstimationRecord, SavedSaleOrderRecord } from '../types/priceMaster';
 import { exportExactPrintDomToVectorPdf } from '../lib/quotationPdfExport';
 import { NumericInput } from './NumericInput';
+import { isSaleOrderAdminVerified } from './SmartDeliveryModule';
 
 interface SalesPerformanceModuleProps {
   erpState: ErpState;
@@ -241,6 +242,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
     marginEarned: number;
     rewardAmount: number;
     editTargetStatus?: 'APPROVED' | 'REJECTED';
+    isAdvanceVerified?: boolean;
   } | null>(null);
   const [orderRewardDoubleChecked, setOrderRewardDoubleChecked] = useState(false);
   const [orderRewardRejectReason, setOrderRewardRejectReason] = useState('');
@@ -2220,6 +2222,11 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                     ) : (
                       activeSectionRows.map((item) => {
                         const isSuspicious = item.calculatedReward >= 25000;
+                        const isAdvanceVerified =
+                          isSaleOrderAdminVerified(item.order) &&
+                          !(item.order.paymentHistory || []).some(
+                            (p) => p.verificationStatus === 'pending'
+                          );
                         return (
                           <tr key={item.order.id} className="hover:bg-slate-50/70">
                             <td className="px-4 py-2.5">
@@ -2270,51 +2277,72 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                             {isAdmin && (
                               <td className="px-4 py-2.5 text-right">
                                 {item.status === 'PENDING' ? (
-                                  <div className="inline-flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOrderRewardDoubleChecked(false);
-                                        setOrderRewardRejectReason('');
-                                        setOrderRewardActionModal({
-                                          mode: 'approve',
-                                          orderId: item.order.id,
-                                          orderNo: item.order.orderNo,
-                                          staffId: item.staffId,
-                                          staffName: item.staffName,
-                                          client: item.order.client || 'Walk-in Client',
-                                          baseTotal: item.baseTotal,
-                                          saleTotal: Number(item.order.grandTotal) || 0,
-                                          marginEarned: item.marginEarned,
-                                          rewardAmount: item.calculatedReward,
-                                        });
-                                      }}
-                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
-                                    >
-                                      Approve
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOrderRewardDoubleChecked(false);
-                                        setOrderRewardRejectReason('');
-                                        setOrderRewardActionModal({
-                                          mode: 'reject',
-                                          orderId: item.order.id,
-                                          orderNo: item.order.orderNo,
-                                          staffId: item.staffId,
-                                          staffName: item.staffName,
-                                          client: item.order.client || 'Walk-in Client',
-                                          baseTotal: item.baseTotal,
-                                          saleTotal: Number(item.order.grandTotal) || 0,
-                                          marginEarned: item.marginEarned,
-                                          rewardAmount: item.calculatedReward,
-                                        });
-                                      }}
-                                      className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold"
-                                    >
-                                      Reject
-                                    </button>
+                                  <div className="inline-flex flex-col items-end gap-1">
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={!isAdvanceVerified}
+                                        title={
+                                          isAdvanceVerified
+                                            ? 'Approve reward'
+                                            : 'Complete Advance Payment Verification first'
+                                        }
+                                        onClick={() => {
+                                          if (!isAdvanceVerified) {
+                                            onToast(
+                                              'Complete Advance Payment Verification first before approving this reward.'
+                                            );
+                                            return;
+                                          }
+                                          setOrderRewardDoubleChecked(false);
+                                          setOrderRewardRejectReason('');
+                                          setOrderRewardActionModal({
+                                            mode: 'approve',
+                                            orderId: item.order.id,
+                                            orderNo: item.order.orderNo,
+                                            staffId: item.staffId,
+                                            staffName: item.staffName,
+                                            client: item.order.client || 'Walk-in Client',
+                                            baseTotal: item.baseTotal,
+                                            saleTotal: Number(item.order.grandTotal) || 0,
+                                            marginEarned: item.marginEarned,
+                                            rewardAmount: item.calculatedReward,
+                                            isAdvanceVerified,
+                                          });
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-[11px] font-bold"
+                                      >
+                                        Approve
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setOrderRewardDoubleChecked(false);
+                                          setOrderRewardRejectReason('');
+                                          setOrderRewardActionModal({
+                                            mode: 'reject',
+                                            orderId: item.order.id,
+                                            orderNo: item.order.orderNo,
+                                            staffId: item.staffId,
+                                            staffName: item.staffName,
+                                            client: item.order.client || 'Walk-in Client',
+                                            baseTotal: item.baseTotal,
+                                            saleTotal: Number(item.order.grandTotal) || 0,
+                                            marginEarned: item.marginEarned,
+                                            rewardAmount: item.calculatedReward,
+                                            isAdvanceVerified,
+                                          });
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold"
+                                      >
+                                        Reject
+                                      </button>
+                                    </div>
+                                    {!isAdvanceVerified && (
+                                      <span className="inline-block px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold">
+                                        ⏳ Verify Advance First
+                                      </span>
+                                    )}
                                   </div>
                                 ) : (
                                   <div className="inline-flex items-center gap-2">
@@ -2337,7 +2365,13 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                                           saleTotal: Number(item.order.grandTotal) || 0,
                                           marginEarned: item.marginEarned,
                                           rewardAmount: item.calculatedReward,
-                                          editTargetStatus: item.status === 'APPROVED' ? 'REJECTED' : 'APPROVED',
+                                          editTargetStatus:
+                                            item.status === 'APPROVED'
+                                              ? 'REJECTED'
+                                              : isAdvanceVerified
+                                              ? 'APPROVED'
+                                              : 'REJECTED',
+                                          isAdvanceVerified,
                                         });
                                       }}
                                       className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[11px] font-bold"
@@ -3634,6 +3668,18 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                 onToast('Please tick the double-verification checkbox first.');
                 return;
               }
+              if (
+                orderRewardActionModal.mode === 'approve' ||
+                (orderRewardActionModal.mode === 'edit' &&
+                  orderRewardActionModal.editTargetStatus === 'APPROVED')
+              ) {
+                if (!orderRewardActionModal.isAdvanceVerified) {
+                  onToast(
+                    'Complete Advance Payment Verification first before approving this reward.'
+                  );
+                  return;
+                }
+              }
               if (orderRewardActionModal.mode === 'approve') {
                 const res = approveOrderReward(erpState, {
                   orderId: orderRewardActionModal.orderId,
@@ -3758,18 +3804,27 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() =>
+                      disabled={!orderRewardActionModal.isAdvanceVerified}
+                      title={
+                        orderRewardActionModal.isAdvanceVerified
+                          ? 'Approve Reward'
+                          : 'Complete Advance Payment Verification first'
+                      }
+                      onClick={() => {
+                        if (!orderRewardActionModal.isAdvanceVerified) return;
                         setOrderRewardActionModal((prev) =>
                           prev ? { ...prev, editTargetStatus: 'APPROVED' } : prev
-                        )
-                      }
-                      className={`py-2 rounded-lg text-xs font-extrabold border transition-colors ${
+                        );
+                      }}
+                      className={`py-2 rounded-lg text-xs font-extrabold border transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                         orderRewardActionModal.editTargetStatus === 'APPROVED'
                           ? 'bg-emerald-600 text-white border-emerald-600'
                           : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50'
                       }`}
                     >
-                      Approve Reward
+                      {orderRewardActionModal.isAdvanceVerified
+                        ? 'Approve Reward'
+                        : 'Verify Advance First'}
                     </button>
                     <button
                       type="button"

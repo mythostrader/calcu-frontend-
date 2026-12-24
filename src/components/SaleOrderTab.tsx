@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ClipboardCheck,
   Plus,
   Trash2,
@@ -57,6 +58,7 @@ import {
   ERP_UPDATE_EVENT,
   getActiveFirmSettings,
   getActiveUser,
+  isAdminUser as checkIsAdminUser,
   loadErpState,
   saveErpState,
 } from '../lib/erpStore';
@@ -352,6 +354,8 @@ interface SaleOrderTabProps {
   onPrint: () => void;
   onOpenSavedOrdersTab?: () => void;
   onConvertToTaxInvoice?: (order: SavedSaleOrderRecord) => void;
+  onBack?: () => void;
+  backLabel?: string;
   /** When true (e.g. Freelancer Sale Order), locks Advance Paid & Paid checkbox so advance cannot be modified */
   lockAdvancePaid?: boolean;
   /** When true, locks Customer Name, Phone & Location (and hides Copy) so only items can be re-edited */
@@ -371,6 +375,8 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
   onPrint,
   onOpenSavedOrdersTab,
   onConvertToTaxInvoice,
+  onBack,
+  backLabel,
   lockAdvancePaid = false,
   lockCustomerDetails = false,
   onCustomSaveSaleOrder,
@@ -912,6 +918,16 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
         {/* Sheet Header */}
         <div className="bg-white border-b border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer transition-colors"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>{backLabel || 'Back'}</span>
+              </button>
+            )}
             <h2 className="text-xl font-extrabold text-[#172b4d] m-0">Sale Order</h2>
             <input
               type="text"
@@ -1044,13 +1060,28 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
               <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
                 Sales Representative
               </label>
-              <input
-                type="text"
-                value={draft.salesRep || ''}
-                onChange={(e) => updateField('salesRep', e.target.value)}
-                placeholder="Sales Rep Name"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#172b4d] focus:outline-none focus:border-[#1685ed]"
-              />
+              {(() => {
+                const canEditSalesRep = checkIsAdminUser(getActiveUser(loadErpState()));
+                return (
+                  <input
+                    type="text"
+                    value={draft.salesRep || ''}
+                    readOnly={!canEditSalesRep}
+                    disabled={!canEditSalesRep}
+                    title={canEditSalesRep ? undefined : 'Only Admin can change Sales Representative'}
+                    onChange={(e) => {
+                      if (!canEditSalesRep) return;
+                      updateField('salesRep', e.target.value);
+                    }}
+                    placeholder="Sales Rep Name"
+                    className={`w-full px-3 py-2 rounded-lg border text-xs font-semibold focus:outline-none ${
+                      canEditSalesRep
+                        ? 'border-slate-300 bg-white text-[#172b4d] focus:border-[#1685ed]'
+                        : 'border-slate-200 bg-slate-100 text-slate-600 cursor-not-allowed'
+                    }`}
+                  />
+                );
+              })()}
             </div>
           </div>
 

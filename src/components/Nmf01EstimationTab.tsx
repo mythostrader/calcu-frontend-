@@ -56,6 +56,7 @@ import {
   canUserAccessRecord,
   getActiveFirmSettings,
   getActiveUser,
+  isAdminUser,
   loadErpState,
 } from '../lib/erpStore';
 import type {
@@ -2052,13 +2053,28 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
               <label className="block text-xs font-bold text-[#172b4d] mb-1.5">
                 Sales Representative
               </label>
-              <input
-                type="text"
-                value={draft.sales}
-                onChange={(e) => updateField('sales', e.target.value)}
-                placeholder="Sales representative"
-                className="w-full px-3 py-2.5 rounded-md border border-[#ccd1d9] text-sm bg-white text-[#172b4d] placeholder-slate-400 focus:outline-none focus:border-[#1685ed] focus:ring-1 focus:ring-[#1685ed]"
-              />
+              {(() => {
+                const canEditSalesRep = isAdminUser(getActiveUser(loadErpState()));
+                return (
+                  <input
+                    type="text"
+                    value={draft.sales}
+                    readOnly={!canEditSalesRep}
+                    disabled={!canEditSalesRep}
+                    title={canEditSalesRep ? undefined : 'Only Admin can change Sales Representative'}
+                    onChange={(e) => {
+                      if (!canEditSalesRep) return;
+                      updateField('sales', e.target.value);
+                    }}
+                    placeholder="Sales representative"
+                    className={`w-full px-3 py-2.5 rounded-md border text-sm focus:outline-none ${
+                      canEditSalesRep
+                        ? 'border-[#ccd1d9] bg-white text-[#172b4d] placeholder-slate-400 focus:border-[#1685ed] focus:ring-1 focus:ring-[#1685ed]'
+                        : 'border-slate-200 bg-slate-100 text-slate-600 cursor-not-allowed'
+                    }`}
+                  />
+                );
+              })()}
             </div>
 
             <div>

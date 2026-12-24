@@ -206,6 +206,7 @@ function MainCalculatorApp() {
   const [erpState, setErpState] = useState<ErpState>(() => loadErpState());
   const [erpSettingsSection, setErpSettingsSection] = useState<string>('application');
   const [erpDashSection, setErpDashSection] = useState<ErpSidebarSection>('home');
+  const [saleOrderReturnMode, setSaleOrderReturnMode] = useState<'erp_dashboard' | null>(null);
   const [erpSaleSubTab, setErpSaleSubTab] = useState<
     | 'sale_invoices'
     | 'estimate_quotation'
@@ -756,6 +757,7 @@ function MainCalculatorApp() {
               const loaded = savedSaleOrderToDraft(rec);
               setSaleOrderDraft(loaded);
               setActiveSaleOrderId(rec.id);
+              setSaleOrderReturnMode('erp_dashboard');
               setActiveMode('sale_order');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
@@ -770,6 +772,7 @@ function MainCalculatorApp() {
             onNewSaleOrder={() => {
               setSaleOrderDraft(createDefaultSaleOrderDraft(savedSaleOrders));
               setActiveSaleOrderId(null);
+              setSaleOrderReturnMode(null);
               setActiveMode('sale_order');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
@@ -1297,6 +1300,26 @@ function MainCalculatorApp() {
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
                   onConvertToTaxInvoice={handleConvertOrderToTaxInvoice}
+                  onBack={
+                    saleOrderReturnMode === 'erp_dashboard'
+                      ? () => {
+                          setSaleOrderReturnMode(null);
+                          setActiveMode('erp_dashboard');
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }
+                      : undefined
+                  }
+                  backLabel={
+                    erpDashSection === 'smart_delivery'
+                      ? 'Back to Smart Delivery'
+                      : erpDashSection === 'parties'
+                        ? 'Back to Parties'
+                        : erpDashSection === 'sales'
+                          ? 'Back to Sales'
+                          : erpDashSection === 'reports'
+                            ? 'Back to Reports'
+                            : 'Back to ERP'
+                  }
                 />
               )}
             </div>
@@ -1533,6 +1556,26 @@ function MainCalculatorApp() {
                   setActiveMode('saved_sale_orders');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
+                onBack={
+                  saleOrderReturnMode === 'erp_dashboard'
+                    ? () => {
+                        setSaleOrderReturnMode(null);
+                        setActiveMode('erp_dashboard');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    : undefined
+                }
+                backLabel={
+                  erpDashSection === 'smart_delivery'
+                    ? 'Back to Smart Delivery'
+                    : erpDashSection === 'parties'
+                      ? 'Back to Parties'
+                      : erpDashSection === 'sales'
+                        ? 'Back to Sales'
+                        : erpDashSection === 'reports'
+                          ? 'Back to Reports'
+                          : 'Back to ERP'
+                }
               />
             ) : activeMode === 'saved_estimations' ? (
               <SavedEstimationsTab

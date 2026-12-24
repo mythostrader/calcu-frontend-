@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Plus, Search, X, Trash2, Check } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Plus, Search, X, Trash2, Check, MoreVertical, Pencil } from 'lucide-react';
 import { appendAuditLog, saveErpState } from '../lib/erpStore';
 import type { ErpPurchaseExpense, ErpState } from '../lib/erpStore';
 import { NumericInput } from './NumericInput';
@@ -39,10 +39,24 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
   const [customCategories, setCustomCategories] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('MONTHLY');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+  const [openActionMenuId, setOpenActionMenuId] = useState<string | null>(null);
+  const [partyCategory, setPartyCategory] = useState<
+    'all' | 'staff' | 'supplier' | 'customer' | 'dealer' | 'wholesale' | 'other'
+  >('all');
+  const [customPartyMode, setCustomPartyMode] = useState(false);
+
+  useEffect(() => {
+    if (!openActionMenuId) return;
+    const handleClose = () => setOpenActionMenuId(null);
+    window.addEventListener('click', handleClose);
+    return () => window.removeEventListener('click', handleClose);
+  }, [openActionMenuId]);
 
   const [lastTrig, setLastTrig] = useState(openAddExpenseTrigger || 0);
   if ((openAddExpenseTrigger || 0) > lastTrig) {
     setLastTrig(openAddExpenseTrigger || 0);
+    setEditingExpenseId(null);
     setShowAddModal(true);
   }
 
@@ -64,6 +78,57 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
       ),
     [erpState.purchases, erpState.activeFirmId]
   );
+
+  const activeStaffUsers = useMemo(
+    () => (erpState.users || []).filter((u) => u.active !== false && u.name.trim()),
+    [erpState.users]
+  );
+
+  const firmParties = useMemo(
+    () =>
+      (erpState.parties || []).filter(
+        (p) => p.firmId === erpState.activeFirmId && p.name.trim()
+      ),
+    [erpState.parties, erpState.activeFirmId]
+  );
+
+  const partyOptionsForCategory = useMemo(() => {
+    if (partyCategory === 'staff') {
+      return activeStaffUsers.map((u) => ({
+        value: u.name,
+        label: `${u.name} (${u.role})`,
+      }));
+    }
+    if (
+      partyCategory === 'supplier' ||
+      partyCategory === 'customer' ||
+      partyCategory === 'dealer' ||
+      partyCategory === 'wholesale'
+    ) {
+      return firmParties
+        .filter((p) => p.type === partyCategory)
+        .map((p) => ({
+          value: p.name,
+          label: p.phone ? `${p.name} (${p.phone})` : p.name,
+        }));
+    }
+    const seen = new Set<string>();
+    const list: { value: string; label: string }[] = [];
+    const pushUnique = (value: string, label: string) => {
+      const key = value.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      list.push({ value: value.trim(), label });
+    };
+    if (partyCategory === 'all') {
+      activeStaffUsers.forEach((u) => pushUnique(u.name, `${u.name} (Staff · ${u.role})`));
+      firmParties.forEach((p) => pushUnique(p.name, `${p.name} (${p.type})`));
+    }
+    firmExpenses.forEach((e) => {
+      if (e.partyName) pushUnique(e.partyName, e.partyName);
+    });
+    return list;
+  }, [partyCategory, activeStaffUsers, firmParties, firmExpenses]);
 
   // Merge default categories + any custom categories + categories already present in saved expenses
   const allCategories = useMemo(() => {
@@ -109,6 +174,58 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
     );
   }, [firmExpenses, activeTab, selectedCategory, txSearch]);
 
+  const detectPartyCategory = (
+    name: string
+  ): 'all' | 'staff' | 'supplier' | 'customer' | 'dealer' | 'wholesale' | 'other' => {
+    const trimmed = name.trim().toLowerCase();
+    if (!trimmed) return 'all';
+    if (activeStaffUsers.some((u) => u.name.trim().toLowerCase() === trimmed)) {
+      return 'staff';
+    }
+    const matchedParty = firmParties.find((p) => p.name.trim().toLowerCase() === trimmed);
+    if (matchedParty) return matchedParty.type;
+    return 'all';
+  };
+
+  const openAddExpenseModal = () => {
+    setEditingExpenseId(null);
+    const defaultPartyCat =
+      selectedCategory === 'Salary' || selectedCategory === 'SALES STAFF REWARD'
+        ? 'staff'
+        : 'all';
+    setPartyCategory(defaultPartyCat);
+    setCustomPartyMode(false);
+    setForm({
+      category: selectedCategory || 'MONTHLY',
+      newCategoryName: '',
+      partyName: '',
+      paymentMode: 'Cash',
+      date: new Date().toISOString().slice(0, 10),
+      amount: '',
+      paidAmount: '',
+      notes: '',
+    });
+    setShowAddModal(true);
+  };
+
+  const openEditExpenseModal = (exp: ErpPurchaseExpense) => {
+    setEditingExpenseId(exp.id);
+    const detected = detectPartyCategory(exp.partyName || '');
+    setPartyCategory(detected);
+    setCustomPartyMode(false);
+    setForm({
+      category: exp.category || 'MONTHLY',
+      newCategoryName: '',
+      partyName: exp.partyName || '',
+      paymentMode: exp.paymentMode || 'Cash',
+      date: exp.date || new Date().toISOString().slice(0, 10),
+      amount: String(exp.totalAmount ?? ''),
+      paidAmount: String(exp.paidAmount ?? ''),
+      notes: exp.notes || '',
+    });
+    setShowAddModal(true);
+  };
+
   const handleSaveExpense = (e: React.FormEvent) => {
     e.preventDefault();
     const total = Math.max(0, Number(form.amount) || 0);
@@ -131,6 +248,41 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
       form.paidAmount === ''
         ? total
         : Math.min(total, Math.max(0, Number(form.paidAmount) || 0));
+    const balanceDue = Number((total - paid).toFixed(2));
+
+    if (editingExpenseId) {
+      let next: ErpState = {
+        ...erpState,
+        purchases: (erpState.purchases || []).map((p) =>
+          p.id === editingExpenseId
+            ? {
+                ...p,
+                partyName: form.partyName.trim(),
+                category: chosenCat,
+                date: form.date,
+                totalAmount: total,
+                paidAmount: paid,
+                balanceDue,
+                paymentMode: form.paymentMode,
+                notes: form.notes.trim(),
+              }
+            : p
+        ),
+      };
+      next = appendAuditLog(
+        next,
+        'Expenses',
+        'Edited Expense',
+        `${chosenCat} (${form.paymentMode}) — ₹${fmtINR(total)}`
+      );
+      saveErpState(next);
+      onChangeErpState(next);
+      setSelectedCategory(chosenCat);
+      setEditingExpenseId(null);
+      setShowAddModal(false);
+      onToast(`Updated ${chosenCat} expense (₹${fmtINR(total)})!`);
+      return;
+    }
 
     const entry: ErpPurchaseExpense = {
       id: `exp-${Date.now()}`,
@@ -143,7 +295,7 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
       date: form.date,
       totalAmount: total,
       paidAmount: paid,
-      balanceDue: Number((total - paid).toFixed(2)),
+      balanceDue,
       paymentMode: form.paymentMode,
       notes: form.notes.trim(),
       createdAt: new Date().toISOString(),
@@ -408,24 +560,63 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
                         <td className="px-4 py-2.5 text-right font-mono font-bold text-rose-600">
                           {exp.balanceDue > 0 ? exp.balanceDue.toLocaleString('en-IN') : '0'}
                         </td>
-                        <td className="px-4 py-2.5 text-right space-x-1.5">
-                          {exp.balanceDue > 0 && (
+                        <td className="px-4 py-2.5 text-right">
+                          <div className="relative inline-flex items-center justify-end">
                             <button
                               type="button"
-                              onClick={() => handleMarkPaid(exp.id)}
-                              className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold text-[10px]"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenActionMenuId((cur) => (cur === exp.id ? null : exp.id));
+                              }}
+                              title="More actions"
+                              aria-label="More actions"
+                              className="inline-flex items-center justify-center p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
                             >
-                              <Check className="h-3 w-3" /> Paid
+                              <MoreVertical className="h-4 w-4" />
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(exp.id)}
-                            className="p-1 text-rose-500 hover:bg-rose-50 rounded"
-                            title="Delete"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                            {openActionMenuId === exp.id && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="absolute right-0 top-full mt-1 w-36 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-40 text-left"
+                              >
+                                {exp.balanceDue > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenActionMenuId(null);
+                                      handleMarkPaid(exp.id);
+                                    }}
+                                    className="w-full px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                    Mark Paid
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenActionMenuId(null);
+                                    openEditExpenseModal(exp);
+                                  }}
+                                  className="w-full px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenActionMenuId(null);
+                                    handleDelete(exp.id);
+                                  }}
+                                  className="w-full px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  Delete
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -451,7 +642,7 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setShowAddModal(true)}
+              onClick={openAddExpenseModal}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#e11d48] hover:bg-rose-700 text-white text-xs font-extrabold"
             >
               <Plus className="h-3.5 w-3.5" /> Add Expense
@@ -502,10 +693,15 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
             className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-5 space-y-4 text-xs"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900 m-0">Add Expense</h3>
+              <h3 className="text-base font-extrabold text-slate-900 m-0">
+                {editingExpenseId ? 'Edit Expense' : 'Add Expense'}
+              </h3>
               <button
                 type="button"
-                onClick={() => setShowAddModal(false)}
+                onClick={() => {
+                  setShowAddModal(false);
+                  setEditingExpenseId(null);
+                }}
                 className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500"
               >
                 <X className="h-4 w-4" />
@@ -582,14 +778,100 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Party / Payee (Optional)</label>
-                <input
-                  type="text"
-                  value={form.partyName}
-                  onChange={(e) => setForm({ ...form, partyName: e.target.value })}
-                  placeholder="e.g. Landlord / Staff"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                />
+                <label className="block font-bold text-slate-700 mb-1">Party Category</label>
+                <select
+                  value={partyCategory}
+                  onChange={(e) => {
+                    const nextCat = e.target.value as typeof partyCategory;
+                    setPartyCategory(nextCat);
+                    setCustomPartyMode(false);
+                    if (nextCat !== 'all' && nextCat !== 'other') {
+                      setForm((prev) => ({ ...prev, partyName: '' }));
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-semibold"
+                >
+                  <option value="all">All / Custom</option>
+                  <option value="staff">Staff / Users ({activeStaffUsers.length})</option>
+                  <option value="supplier">
+                    Supplier ({firmParties.filter((p) => p.type === 'supplier').length})
+                  </option>
+                  <option value="customer">
+                    Customer ({firmParties.filter((p) => p.type === 'customer').length})
+                  </option>
+                  <option value="dealer">
+                    Dealer ({firmParties.filter((p) => p.type === 'dealer').length})
+                  </option>
+                  <option value="wholesale">
+                    Wholesale ({firmParties.filter((p) => p.type === 'wholesale').length})
+                  </option>
+                  <option value="other">Other / Payee</option>
+                </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-bold text-slate-700">
+                    Party / Payee (Optional)
+                  </label>
+                  {partyCategory !== 'all' && partyCategory !== 'other' && customPartyMode && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomPartyMode(false)}
+                      className="text-[10px] font-bold text-blue-600 hover:underline"
+                    >
+                      Select from list
+                    </button>
+                  )}
+                </div>
+                {partyCategory !== 'all' && partyCategory !== 'other' && !customPartyMode ? (
+                  <select
+                    value={
+                      partyOptionsForCategory.some((o) => o.value === form.partyName)
+                        ? form.partyName
+                        : ''
+                    }
+                    onChange={(e) => {
+                      if (e.target.value === '__CUSTOM__') {
+                        setCustomPartyMode(true);
+                        setForm({ ...form, partyName: '' });
+                      } else {
+                        setForm({ ...form, partyName: e.target.value });
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-semibold"
+                  >
+                    <option value="">
+                      {partyOptionsForCategory.length > 0
+                        ? `-- Select ${partyCategory === 'staff' ? 'Staff / User' : partyCategory} --`
+                        : `No ${partyCategory} found`}
+                    </option>
+                    {partyOptionsForCategory.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                    <option value="__CUSTOM__">+ Type Custom Name...</option>
+                  </select>
+                ) : (
+                  <>
+                    <input
+                      type="text"
+                      list="expense-party-suggestions"
+                      value={form.partyName}
+                      onChange={(e) => setForm({ ...form, partyName: e.target.value })}
+                      placeholder="e.g. Landlord / Staff"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                    />
+                    <datalist id="expense-party-suggestions">
+                      {partyOptionsForCategory.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </datalist>
+                  </>
+                )}
               </div>
 
               <div>
@@ -629,7 +911,10 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
               <button
                 type="button"
-                onClick={() => setShowAddModal(false)}
+                onClick={() => {
+                  setShowAddModal(false);
+                  setEditingExpenseId(null);
+                }}
                 className="px-5 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
               >
                 Cancel
@@ -638,7 +923,7 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
                 type="submit"
                 className="px-6 py-2 rounded-full bg-[#e11d48] hover:bg-rose-700 text-white font-extrabold shadow"
               >
-                Save Expense
+                {editingExpenseId ? 'Save Changes' : 'Save Expense'}
               </button>
             </div>
           </form>

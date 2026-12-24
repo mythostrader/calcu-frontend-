@@ -91,7 +91,7 @@ import { SalesPerformanceModule } from './SalesPerformanceModule';
 import { CrmModule } from './CrmModule';
 import { LeadDistributionModule } from './LeadDistributionModule';
 import { ReportsCenter } from './ReportsCenter';
-import { SmartDeliveryReportDashboard } from './SmartDeliveryModule';
+import { isSaleOrderAdminVerified, SmartDeliveryReportDashboard } from './SmartDeliveryModule';
 import {
   getNotificationSoundEnabled,
   playNotificationChime,
@@ -262,7 +262,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
   }, []);
   const [saleMenuOpen, setSaleMenuOpen] = useState<boolean>(false);
   const [partiesMenuOpen, setPartiesMenuOpen] = useState<boolean>(false);
-  const [partiesSubTab, setPartiesSubTab] = useState<'customer' | 'dealer' | 'wholesale' | 'dealer_ledger'>('customer');
+  const [partiesSubTab, setPartiesSubTab] = useState<'customer' | 'dealer' | 'wholesale' | 'dealer_ledger' | 'staff_ledger'>('customer');
   const [cashBankMenuOpen, setCashBankMenuOpen] = useState<boolean>(false);
   const [cashBankSubTab, setCashBankSubTab] = useState<'banks' | 'cash'>('banks');
   const [purchaseMenuOpen, setPurchaseMenuOpen] = useState<boolean>(false);
@@ -991,7 +991,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       {
         id?: string;
         name: string;
-        type: 'customer' | 'supplier' | 'dealer' | 'wholesale';
+        type: 'customer' | 'supplier' | 'dealer' | 'wholesale' | 'staff';
         phone: string;
         email?: string;
         address: string;
@@ -1080,10 +1080,17 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
         ? rawName.replace(/^Order Base Cost\s*[—–-]\s*/i, '').trim() || 'Walk-in Client'
         : rawName;
       const key = name.toLowerCase();
+      const matchedStaffUser = !isOrderBaseCost
+        ? (erpState.users || []).find((u) => u.name.trim().toLowerCase() === key)
+        : undefined;
       const cur = map.get(key) || {
         name,
-        type: (isOrderBaseCost ? 'customer' : 'supplier') as const,
-        phone: pur.phone || '',
+        type: (isOrderBaseCost
+          ? 'customer'
+          : matchedStaffUser
+            ? 'staff'
+            : 'supplier') as const,
+        phone: pur.phone || matchedStaffUser?.phone || '',
         address: '',
         gstin: '',
         totalBilled: 0,
@@ -1099,8 +1106,31 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       map.set(key, cur);
     }
 
+    for (const u of erpState.users || []) {
+      if (u.active === false || !u.name.trim()) continue;
+      const key = u.name.trim().toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, {
+          name: u.name.trim(),
+          type: 'staff',
+          phone: u.phone || '',
+          email: u.email || '',
+          address: '',
+          gstin: '',
+          totalBilled: 0,
+          totalPaid: 0,
+          receivable: 0,
+          payable: 0,
+          creditLimit: 0,
+          openingBalance: 0,
+          estCount: 0,
+          orderCount: 0,
+        });
+      }
+    }
+
     return Array.from(map.values()).sort((a, b) => b.totalBilled + b.receivable - (a.totalBilled + a.receivable));
-  }, [firmParties, firmEstimations, firmSaleOrders, firmPurchases]);
+  }, [firmParties, firmEstimations, firmSaleOrders, firmPurchases, erpState.users]);
 
   // Core KPI Analytics (100% Real Data)
   const kpis = useMemo(() => {
@@ -2649,8 +2679,8 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     {
       id: 'delivery_report',
       title: 'Smart Delivery Report',
-      desc: 'Order age, due dates, alerts & delivery status',
-      count: `${firmSaleOrders.length} Orders`,
+      desc: 'Admin-verified orders, due dates, alerts & delivery status',
+      count: `${firmSaleOrders.filter(isSaleOrderAdminVerified).length} Verified`,
       accent: 'text-indigo-700 bg-indigo-50 border-indigo-200',
     },
     {
@@ -3142,7 +3172,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
             if (item.id === 'parties') {
               const isPartiesActive = section === 'parties';
               const partySubItems: Array<{
-                id: 'customer' | 'dealer' | 'wholesale' | 'dealer_ledger';
+                id: 'customer' | 'dealer' | 'wholesale' | 'dealer_ledger' | 'staff_ledger';
                 label: string;
                 addType?: 'customer' | 'dealer' | 'wholesale';
               }> = [
@@ -3150,6 +3180,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 { id: 'dealer', label: 'Dealer Master', addType: 'dealer' },
                 { id: 'wholesale', label: 'Wholesale Parties', addType: 'wholesale' },
                 { id: 'dealer_ledger', label: 'Dealer Ledger' },
+                { id: 'staff_ledger', label: 'Staff Ledger' },
               ];
               return (
                 <div key="parties-accordion" className="space-y-0.5">
@@ -4475,7 +4506,12 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
               : [];
 
             const filteredParties = mergedParties.filter((p) => {
-              if (partiesSubTab === 'customer' && p.type !== 'customer' && p.type !== 'supplier') {
+              if (
+                partiesSubTab === 'customer' &&
+                p.type !== 'customer' &&
+                p.type !== 'supplier' &&
+                p.type !== 'staff'
+              ) {
                 return false;
               }
               if (partiesSubTab === 'dealer' && p.type !== 'dealer') return false;
@@ -4483,6 +4519,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
               if (partiesSubTab === 'dealer_ledger' && p.type !== 'dealer' && p.type !== 'wholesale') {
                 return false;
               }
+              if (partiesSubTab === 'staff_ledger' && p.type !== 'staff') return false;
               const q = partiesSearch.trim().toLowerCase();
               if (!q) return true;
               return (
@@ -4503,7 +4540,9 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                         ? 'Wholesale Parties'
                         : partiesSubTab === 'dealer_ledger'
                           ? 'Dealer Ledger'
-                          : 'Customer Master (Customers & Suppliers)'}
+                          : partiesSubTab === 'staff_ledger'
+                            ? 'Staff Ledger'
+                            : 'Customer Master (Customers & Suppliers)'}
                   </h2>
                   <p className="text-xs text-slate-500 m-0">
                     Auto-synced with Estimations, Sale Orders & Purchases for {activeFirm.name}
@@ -4580,6 +4619,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     { id: 'dealer', label: 'Dealer Master' },
                     { id: 'wholesale', label: 'Wholesale Parties' },
                     { id: 'dealer_ledger', label: 'Dealer Ledger' },
+                    { id: 'staff_ledger', label: 'Staff Ledger' },
                   ] as const
                 ).map((t) => (
                   <button
@@ -4598,7 +4638,10 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
               </div>
 
               {(() => {
-                const isDealerTab = partiesSubTab !== 'customer';
+                const isDealerTab =
+                  partiesSubTab === 'dealer' ||
+                  partiesSubTab === 'wholesale' ||
+                  partiesSubTab === 'dealer_ledger';
                 const activeCust =
                   filteredParties.find((p) => p.name === selectedPartyName) ||
                   filteredParties[0];
@@ -4683,7 +4726,9 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                                         ? 'bg-indigo-50 text-indigo-700'
                                         : activeCust.type === 'wholesale'
                                           ? 'bg-emerald-50 text-emerald-700'
-                                          : 'bg-amber-50 text-amber-700'
+                                          : activeCust.type === 'staff'
+                                            ? 'bg-purple-50 text-purple-700'
+                                            : 'bg-amber-50 text-amber-700'
                                   }`}
                                 >
                                   {activeCust.type}
@@ -4714,7 +4759,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                                           setEditingPartyId(activeCust.id || null);
                                           setPartyForm({
                                             name: activeCust.name,
-                                            type: activeCust.type,
+                                            type: activeCust.type === 'staff' ? 'supplier' : activeCust.type,
                                             phone: activeCust.phone || '',
                                             email: activeCust.email || '',
                                             address: activeCust.address || '',
@@ -4748,6 +4793,36 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                               </div>
                               <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 font-mono">
                                 <span>Phone: {activeCust.phone || '—'}</span>
+                                {(() => {
+                                  const matchedParty = firmParties.find(
+                                    (p) => p.name.trim().toLowerCase() === activeCust.name.trim().toLowerCase()
+                                  );
+                                  const reps = Array.from(
+                                    new Set(
+                                      [
+                                        ...custTxs.map(
+                                          (tx) =>
+                                            tx.rawOrder?.salesRep ||
+                                            tx.rawOrder?.owner_name ||
+                                            tx.rawEst?.sales ||
+                                            tx.rawEst?.owner_name ||
+                                            ''
+                                        ),
+                                        matchedParty?.owner_name || '',
+                                      ]
+                                        .map((s) => s.trim())
+                                        .filter(Boolean)
+                                    )
+                                  );
+                                  return (
+                                    <span>
+                                      · Sales Rep:{' '}
+                                      <strong className="text-slate-700">
+                                        {reps.length > 0 ? reps.join(', ') : '—'}
+                                      </strong>
+                                    </span>
+                                  );
+                                })()}
                                 {activeCust.address && <span>· {activeCust.address}</span>}
                                 {activeCust.gstin && <span>· GSTIN: {activeCust.gstin}</span>}
                               </div>
@@ -4818,19 +4893,50 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100">
-                                  {custTxs.map((tx) => (
-                                    <tr key={tx.id} className="hover:bg-slate-50">
-                                      <td className="px-4 py-2.5 font-semibold text-slate-800">{tx.type}</td>
-                                      <td className="px-4 py-2.5 font-mono font-bold text-slate-900">{tx.refNo}</td>
-                                      <td className="px-4 py-2.5 font-mono text-slate-600">{tx.date}</td>
-                                      <td className="px-4 py-2.5 text-right font-mono font-bold">
-                                        ₹{fmtINR(tx.amount)}
-                                      </td>
-                                      <td className="px-4 py-2.5 text-right font-mono font-bold text-emerald-700">
-                                        {tx.balance > 0 ? `₹${fmtINR(tx.balance)}` : '₹0.00'}
-                                      </td>
-                                    </tr>
-                                  ))}
+                                  {custTxs.map((tx) => {
+                                    const canOpen =
+                                      Boolean(tx.rawOrder || tx.rawEst) ||
+                                      tx.type === 'Purchase' ||
+                                      tx.type === 'Purchase Return' ||
+                                      tx.type === 'Expense';
+                                    const handleOpenTx = () => {
+                                      if (tx.rawOrder) onOpenSaleOrderRecord(tx.rawOrder);
+                                      else if (tx.rawEst) onOpenEstimationRecord(tx.rawEst);
+                                      else if (tx.type === 'Purchase' || tx.type === 'Purchase Return') {
+                                        setSection('purchases');
+                                      } else if (tx.type === 'Expense') {
+                                        setSection('expenses');
+                                      }
+                                    };
+                                    return (
+                                      <tr
+                                        key={tx.id}
+                                        onClick={canOpen ? handleOpenTx : undefined}
+                                        title={canOpen ? `Click to open ${tx.type} ${tx.refNo}` : undefined}
+                                        className={
+                                          canOpen
+                                            ? 'hover:bg-blue-50/60 cursor-pointer transition-colors'
+                                            : 'hover:bg-slate-50'
+                                        }
+                                      >
+                                        <td className="px-4 py-2.5 font-semibold text-slate-800">{tx.type}</td>
+                                        <td
+                                          className={`px-4 py-2.5 font-mono font-bold ${
+                                            canOpen ? 'text-blue-700 hover:underline' : 'text-slate-900'
+                                          }`}
+                                        >
+                                          {tx.refNo}
+                                        </td>
+                                        <td className="px-4 py-2.5 font-mono text-slate-600">{tx.date}</td>
+                                        <td className="px-4 py-2.5 text-right font-mono font-bold">
+                                          ₹{fmtINR(tx.amount)}
+                                        </td>
+                                        <td className="px-4 py-2.5 text-right font-mono font-bold text-emerald-700">
+                                          {tx.balance > 0 ? `₹${fmtINR(tx.balance)}` : '₹0.00'}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
                                   {custTxs.length === 0 && (
                                     <tr>
                                       <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
@@ -6339,7 +6445,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                       exportCsv(
                         'Smart_Delivery_Report.csv',
                         ['Order No', 'Customer', 'Location', 'Order Date', 'Due Date', 'Status', 'Actual Delivery Date'],
-                        firmSaleOrders.map((o) => {
+                        firmSaleOrders.filter(isSaleOrderAdminVerified).map((o) => {
                           const tr = trackingMap[o.id];
                           return [
                             o.orderNo,

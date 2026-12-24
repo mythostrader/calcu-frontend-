@@ -25,6 +25,7 @@ import {
 import { getActiveFirmSettings, getActiveUser, type ErpFirm, type ErpPurchaseExpense, type ErpSaleSubEntry, type ErpState } from '../lib/erpStore';
 import type { SavedEstimationRecord, SavedSaleOrderRecord, SavedCustomProduct } from '../types/priceMaster';
 import type { ErpReportType } from './ErpDashboard';
+import { isSaleOrderAdminVerified } from './SmartDeliveryModule';
 import nationalLogoUrl from '../assets/national-logo.png';
 
 export type ReportDatePreset =
@@ -582,6 +583,14 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
       icon: ArrowLeftRight,
       iconCls: 'bg-indigo-50 text-indigo-600',
     },
+    {
+      id: 'staff_ledger',
+      title: 'Staff Ledger',
+      subtitle: 'Staff salary, rewards & expense ledger',
+      group: 'parties',
+      icon: Users,
+      iconCls: 'bg-purple-50 text-purple-600',
+    },
   ];
 
   const visibleCards = reportCards.filter(
@@ -672,7 +681,7 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
 
     if (repId === 'sale_report') {
       rows = firmSaleOrders
-        .filter((o) => inRange(o.orderDate))
+        .filter((o) => isSaleOrderAdminVerified(o) && inRange(o.orderDate))
         .map((o) => ({
           id: o.id,
           date: o.orderDate,
@@ -746,7 +755,7 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
       }
       const todayIso = new Date().toISOString().slice(0, 10);
       rows = firmSaleOrders
-        .filter((o) => inRange(o.orderDate))
+        .filter((o) => isSaleOrderAdminVerified(o) && inRange(o.orderDate))
         .map((o) => {
           const tr = trackingMap[o.id];
           const isDel = Boolean(tr?.delivered);
@@ -1014,6 +1023,33 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
           rows = soRows;
         }
       }
+    } else if (repId === 'staff_ledger') {
+      const staffNames = new Set(
+        (erpState.users || [])
+          .map((u) => u.name.trim().toLowerCase())
+          .filter(Boolean)
+      );
+      rows = firmPurchases
+        .filter((p) => {
+          if (!inRange(p.date)) return false;
+          const partyKey = (p.partyName || '').trim().toLowerCase();
+          const catUpper = (p.category || '').trim().toUpperCase();
+          return (
+            staffNames.has(partyKey) ||
+            catUpper === 'SALES STAFF REWARD' ||
+            catUpper === 'SALARY'
+          );
+        })
+        .map((p) => ({
+          id: `sl-${p.id}`,
+          date: p.date,
+          type: p.category || (p.type === 'expense' ? 'Expense' : 'Purchase'),
+          refCode: p.billNo || 'EXP',
+          partyItem: p.partyName || p.notes || 'Staff',
+          amount: Number(p.totalAmount) || 0,
+          balanceOrStatus:
+            Number(p.balanceDue) > 0 ? `Due: ₹${fmtINR(p.balanceDue)}` : 'Paid',
+        }));
     } else if (repId === 'bank_report') {
       const firmBanks = (erpState.bankAccounts || []).filter((b) => b.firmId === erpState.activeFirmId);
       const defaultBank = firmBanks.find((b) => b.isDefault) || firmBanks[0] || null;
@@ -2623,6 +2659,16 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
                   .trim()
                   .toLowerCase();
                 const pType = partyTypeByName.get(clean);
+                if (
+                  !pType &&
+                  (erpState.users || []).some((u) => u.name.trim().toLowerCase() === clean)
+                ) {
+                  return (
+                    <span className="ml-2 px-1.5 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 text-[9px] font-extrabold uppercase">
+                      Staff
+                    </span>
+                  );
+                }
                 if (pType === 'dealer') {
                   return (
                     <span className="ml-2 px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-extrabold uppercase">

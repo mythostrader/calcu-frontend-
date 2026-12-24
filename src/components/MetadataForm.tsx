@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { QuotationMeta } from '../types/quotation';
 import { User, Phone, Calendar, FileText, UserCheck, Mail, Building, ChevronDown, ChevronUp } from 'lucide-react';
+import { getActiveUser, isAdminUser, loadErpState } from '../lib/erpStore';
 
 interface MetadataFormProps {
   meta: QuotationMeta;
@@ -164,13 +165,28 @@ export const MetadataForm: React.FC<MetadataFormProps> = ({ meta, onChange, onCl
             <label className="block text-xs font-medium text-slate-400 mb-1.5 flex items-center gap-1.5">
               <UserCheck className="h-3.5 w-3.5 text-slate-500" /> Sales Representative
             </label>
-            <input
-              type="text"
-              value={meta.salesPerson}
-              onChange={(e) => handleInputChange('salesPerson', e.target.value)}
-              className="w-full rounded-lg bg-slate-900/90 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-              placeholder="Sales Manager Name"
-            />
+            {(() => {
+              const canEditSalesRep = isAdminUser(getActiveUser(loadErpState()));
+              return (
+                <input
+                  type="text"
+                  value={meta.salesPerson}
+                  readOnly={!canEditSalesRep}
+                  disabled={!canEditSalesRep}
+                  title={canEditSalesRep ? undefined : 'Only Admin can change Sales Representative'}
+                  onChange={(e) => {
+                    if (!canEditSalesRep) return;
+                    handleInputChange('salesPerson', e.target.value);
+                  }}
+                  className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none ${
+                    canEditSalesRep
+                      ? 'bg-slate-900/90 border-slate-700 text-slate-100 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500'
+                      : 'bg-slate-900/40 border-slate-800 text-slate-400 cursor-not-allowed'
+                  }`}
+                  placeholder="Sales Manager Name"
+                />
+              );
+            })()}
           </div>
         </div>
       )}
