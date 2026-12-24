@@ -87,7 +87,7 @@ export interface ErpParty {
   owner_id?: string;
   owner_name?: string;
   name: string;
-  type: 'customer' | 'supplier';
+  type: 'customer' | 'supplier' | 'dealer' | 'wholesale';
   phone: string;
   email: string;
   address: string;

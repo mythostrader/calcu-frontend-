@@ -48,6 +48,7 @@ import type {
 } from '../lib/erpStore';
 import type { SavedEstimationRecord, SavedSaleOrderRecord } from '../types/priceMaster';
 import { exportExactPrintDomToVectorPdf } from '../lib/quotationPdfExport';
+import { NumericInput } from './NumericInput';
 
 interface SalesPerformanceModuleProps {
   erpState: ErpState;
@@ -1967,7 +1968,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                         <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
                           Target (₹)
                         </label>
-                        <input
+                        <NumericInput
                           type="number"
                           min="0"
                           step="any"
@@ -1983,7 +1984,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                         <label className="block text-[9px] font-bold text-fuchsia-600 uppercase mb-0.5">
                           Margin Share %
                         </label>
-                        <input
+                        <NumericInput
                           type="number"
                           min="0"
                           max="100"
@@ -2000,7 +2001,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                         <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
                           Sales Comm %
                         </label>
-                        <input
+                        <NumericInput
                           type="number"
                           min="0"
                           max="100"
@@ -2017,7 +2018,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                         <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
                           Target Bonus (₹)
                         </label>
-                        <input
+                        <NumericInput
                           type="number"
                           min="0"
                           step="any"
@@ -3043,7 +3044,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
               </div>
               <div>
                 <label className="block font-bold text-slate-600 mb-1">Estimated Value (₹)</label>
-                <input
+                <NumericInput
                   type="number"
                   min="0"
                   value={enquiryForm.estimatedValue}
@@ -3431,7 +3432,7 @@ export const SalesPerformanceModule: React.FC<SalesPerformanceModuleProps> = ({
                     Use Max Available
                   </button>
                 </div>
-                <input
+                <NumericInput
                   type="number"
                   required
                   min="0.01"

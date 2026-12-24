@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { usePriceMaster } from '../context/PriceMasterContext';
 import type { SavedCustomProduct } from '../types/priceMaster';
+import { NumericInput } from './NumericInput';
 
 interface SavedProductsTabProps {
   onOpenProduct: (product: SavedCustomProduct, newSize?: { width: number; height: number }) => void;
@@ -309,7 +310,7 @@ export const SavedProductsTab: React.FC<SavedProductsTabProps> = ({
                         {isEditing ? (
                           <div className="flex items-center gap-1 font-mono">
                             <span className="text-emerald-400 font-bold">₹</span>
-                            <input
+                            <NumericInput
                               type="number"
                               step="any"
                               min={1}
@@ -369,7 +370,7 @@ export const SavedProductsTab: React.FC<SavedProductsTabProps> = ({
                           <span>Or Use Same Product for Next Custom Size:</span>
                         </div>
                         <div className="flex items-center gap-1.5 font-mono text-xs">
-                          <input
+                          <NumericInput
                             type="number"
                             min={1}
                             value={qSize.w}
@@ -383,7 +384,7 @@ export const SavedProductsTab: React.FC<SavedProductsTabProps> = ({
                             className="w-16 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white font-bold focus:outline-none focus:border-cyan-400 text-center"
                           />
                           <span className="text-slate-500">×</span>
-                          <input
+                          <NumericInput
                             type="number"
                             min={1}
                             value={qSize.h}

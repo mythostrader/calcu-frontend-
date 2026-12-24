@@ -33,7 +33,8 @@ import {
   FileSpreadsheet,
   ChevronRight,
 } from 'lucide-react';
-import nationalLogoUrl from '../assets/national-logo.png';
+import nationalLogoUrl from '../assets/national-logo.png';import { NumericInput } from './NumericInput';
+
 import {
   addStationeryCategory,
   addStationeryItem,
@@ -1361,7 +1362,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block text-xs font-bold text-slate-600 mb-1">Damaged Qty *</label>
-                      <input
+                      <NumericInput
                         type="number"
                         min={1}
                         required
@@ -1677,7 +1678,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                           <div className="text-xs text-slate-500">
                             Available: <strong>{item.stock} {item.unit}</strong>
                           </div>
-                          <input
+                          <NumericInput
                             type="number"
                             min={0}
                             max={item.stock}
@@ -1975,7 +1976,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                   <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3">
                     <div className="text-sm font-bold text-[#182235]">Purchase Price</div>
                     <div className="max-w-xs">
-                      <input
+                      <NumericInput
                         type="number"
                         min={0}
                         step="0.01"
@@ -1996,7 +1997,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                       <label className="block text-xs font-bold text-slate-600 mb-1">
                         Opening Stock
                       </label>
-                      <input
+                      <NumericInput
                         type="number"
                         min={0}
                         placeholder="Opening stock"
@@ -2009,7 +2010,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                       <label className="block text-xs font-bold text-slate-600 mb-1">
                         Minimum Stock Alert Level
                       </label>
-                      <input
+                      <NumericInput
                         type="number"
                         min={0}
                         placeholder="Minimum stock"
@@ -2262,7 +2263,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                           <div className="text-xs text-slate-500">
                             Available: <strong>{item.stock} {item.unit}</strong>
                           </div>
-                          <input
+                          <NumericInput
                             type="number"
                             min={0}
                             max={item.stock}
@@ -2418,7 +2419,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                   onChange={(e) => setPurchaseForm((p) => ({ ...p, bill_no: e.target.value }))}
                   className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
                 />
-                <input
+                <NumericInput
                   type="number"
                   min={1}
                   required
@@ -2427,7 +2428,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                   onChange={(e) => setPurchaseForm((p) => ({ ...p, quantity: e.target.value }))}
                   className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
                 />
-                <input
+                <NumericInput
                   type="number"
                   min={0}
                   step="0.01"
@@ -2540,7 +2541,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                                 />
                               </td>
                               <td className="px-4 py-3">
-                                <input
+                                <NumericInput
                                   type="number"
                                   min={1}
                                   value={editingPurchaseForm.quantity}
@@ -2554,7 +2555,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                                 />
                               </td>
                               <td className="px-4 py-3">
-                                <input
+                                <NumericInput
                                   type="number"
                                   min={0}
                                   step="0.01"
@@ -2794,7 +2795,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                       </option>
                     ))}
                   </select>
-                  <input
+                  <NumericInput
                     type="number"
                     min={1}
                     required
@@ -2803,7 +2804,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                     onChange={(e) => setStockEntryForm((p) => ({ ...p, quantity: e.target.value }))}
                     className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
                   />
-                  <input
+                  <NumericInput
                     type="number"
                     min={0}
                     step="0.01"
@@ -2894,7 +2895,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                       <div className="flex items-center gap-3">
                         {isAdmin && isEditing ? (
                           <div className="flex items-center gap-1.5">
-                            <input
+                            <NumericInput
                               type="number"
                               min={0}
                               value={editingStockVal}
@@ -2998,7 +2999,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                         );
                       })}
                     </select>
-                    <input
+                    <NumericInput
                       type="number"
                       min={1}
                       required
@@ -3112,7 +3113,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                             <label className="text-xs font-bold text-slate-600">
                               Confirmed Damaged Qty (0–{d.reported_qty}):
                             </label>
-                            <input
+                            <NumericInput
                               type="number"
                               min={0}
                               max={d.reported_qty}
@@ -4028,7 +4029,7 @@ export const StationeryStoreModule: React.FC<StationeryStoreModuleProps> = ({
                   <label className="block text-xs font-bold text-slate-600 mb-1">
                     Default Minimum Stock Alert Threshold
                   </label>
-                  <input
+                  <NumericInput
                     type="number"
                     min={0}
                     value={settings.defaultMinStock}

@@ -48,6 +48,8 @@ import {
   UserCheck,
   MoreVertical,
   Briefcase,
+  Pencil,
+  Truck,
 } from 'lucide-react';
 import { FreelancerMonitoringModule } from './FreelancerMonitoringModule';
 import { loadFreelancerStore } from '../lib/freelancerStore';
@@ -89,6 +91,7 @@ import { SalesPerformanceModule } from './SalesPerformanceModule';
 import { CrmModule } from './CrmModule';
 import { LeadDistributionModule } from './LeadDistributionModule';
 import { ReportsCenter } from './ReportsCenter';
+import { SmartDeliveryReportDashboard } from './SmartDeliveryModule';
 import {
   getNotificationSoundEnabled,
   playNotificationChime,
@@ -96,11 +99,13 @@ import {
 } from '../lib/greetingUtils';
 import type { SavedEstimationRecord, SavedSaleOrderRecord } from '../types/priceMaster';
 import nationalLogoUrl from '../assets/national-logo.png';
+import { NumericInput } from './NumericInput';
 
 export type ErpSidebarSection =
   | 'home'
   | 'crm'
   | 'lead_distribution'
+  | 'smart_delivery'
   | 'stationery_store'
   | 'parties'
   | 'items'
@@ -127,13 +132,17 @@ export type ErpReportType =
   | 'party_statement'
   | 'stock_report'
   | 'estimation_report'
+  | 'delivery_report'
   | 'bank_report'
   | 'cash_report'
   | 'purchase_report'
   | 'expenses_report'
   | 'sale_return_report'
   | 'pnl_report'
-  | 'advance_verification_report';
+  | 'advance_verification_report'
+  | 'dealer_statement'
+  | 'dealer_outstanding'
+  | 'dealer_transactions';
 
 interface ErpDashboardProps {
   erpState: ErpState;
@@ -186,6 +195,7 @@ interface ErpDashboardProps {
   onLockLogout?: () => void;
   onOpenCrm?: () => void;
   onOpenLeadDistribution?: () => void;
+  onOpenSmartDelivery?: () => void;
   onOpenStationeryStore?: () => void;
 }
 
@@ -228,6 +238,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
   onLockLogout,
   onOpenCrm,
   onOpenLeadDistribution,
+  onOpenSmartDelivery,
   onOpenStationeryStore,
 }) => {
   const {
@@ -250,6 +261,8 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     };
   }, []);
   const [saleMenuOpen, setSaleMenuOpen] = useState<boolean>(false);
+  const [partiesMenuOpen, setPartiesMenuOpen] = useState<boolean>(false);
+  const [partiesSubTab, setPartiesSubTab] = useState<'customer' | 'dealer' | 'wholesale' | 'dealer_ledger'>('customer');
   const [cashBankMenuOpen, setCashBankMenuOpen] = useState<boolean>(false);
   const [cashBankSubTab, setCashBankSubTab] = useState<'banks' | 'cash'>('banks');
   const [purchaseMenuOpen, setPurchaseMenuOpen] = useState<boolean>(false);
@@ -675,12 +688,14 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     notes: '',
   });
 
-  // Add Party Modal
+  // Add / Edit Party Modal
   const [showPartyModal, setShowPartyModal] = useState(false);
+  const [editingPartyId, setEditingPartyId] = useState<string | null>(null);
+  const [openPartyMenuKey, setOpenPartyMenuKey] = useState<string | null>(null);
   const [partiesSearch, setPartiesSearch] = useState('');
   const [partyForm, setPartyForm] = useState({
     name: '',
-    type: 'customer' as 'customer' | 'supplier',
+    type: 'customer' as 'customer' | 'supplier' | 'dealer' | 'wholesale',
     phone: '',
     email: '',
     address: '',
@@ -689,6 +704,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     creditLimit: '250000',
   });
   const [selectedPartyName, setSelectedPartyName] = useState<string>('');
+  const [selectedDealerName, setSelectedDealerName] = useState<string>('');
   const [daybookDate, setDaybookDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [daybookFirmFilter, setDaybookFirmFilter] = useState<string>('ALL');
   const [daybookSearch, setDaybookSearch] = useState<string>('');
@@ -973,15 +989,19 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     const map = new Map<
       string,
       {
+        id?: string;
         name: string;
-        type: 'customer' | 'supplier';
+        type: 'customer' | 'supplier' | 'dealer' | 'wholesale';
         phone: string;
+        email?: string;
         address: string;
         gstin: string;
         totalBilled: number;
         totalPaid: number;
         receivable: number;
         payable: number;
+        creditLimit: number;
+        openingBalance: number;
         estCount: number;
         orderCount: number;
       }
@@ -989,15 +1009,19 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
 
     for (const p of firmParties) {
       map.set(p.name.trim().toLowerCase(), {
+        id: p.id,
         name: p.name,
         type: p.type,
         phone: p.phone,
+        email: p.email,
         address: p.address,
         gstin: p.gstin,
         totalBilled: 0,
         totalPaid: 0,
-        receivable: p.type === 'customer' ? p.openingBalance : 0,
+        receivable: p.type === 'supplier' ? 0 : p.openingBalance,
         payable: p.type === 'supplier' ? p.openingBalance : 0,
+        creditLimit: p.creditLimit || 0,
+        openingBalance: p.openingBalance || 0,
         estCount: 0,
         orderCount: 0,
       });
@@ -1050,11 +1074,15 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     }
 
     for (const pur of firmPurchases) {
-      const name = (pur.partyName || 'General Supplier').trim();
+      const rawName = (pur.partyName || 'General Supplier').trim();
+      const isOrderBaseCost = /^Order Base Cost\s*[—–-]/i.test(rawName);
+      const name = isOrderBaseCost
+        ? rawName.replace(/^Order Base Cost\s*[—–-]\s*/i, '').trim() || 'Walk-in Client'
+        : rawName;
       const key = name.toLowerCase();
       const cur = map.get(key) || {
         name,
-        type: 'supplier' as const,
+        type: (isOrderBaseCost ? 'customer' : 'supplier') as const,
         phone: pur.phone || '',
         address: '',
         gstin: '',
@@ -1062,6 +1090,8 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
         totalPaid: 0,
         receivable: 0,
         payable: 0,
+        creditLimit: 0,
+        openingBalance: 0,
         estCount: 0,
         orderCount: 0,
       };
@@ -1200,12 +1230,16 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     }
 
     for (const p of firmPurchases) {
+      const rawParty = (p.partyName || p.category || '').trim();
+      const mappedParty = /^Order Base Cost\s*[—–-]/i.test(rawParty)
+        ? rawParty.replace(/^Order Base Cost\s*[—–-]\s*/i, '').trim() || 'Walk-in Client'
+        : rawParty;
       rows.push({
         id: `tx-pur-${p.id}`,
         date: p.date,
         type: p.type === 'purchase' ? 'Purchase' : 'Expense',
         refNo: p.billNo || 'EXP',
-        party: p.partyName || p.category,
+        party: mappedParty,
         amount: p.totalAmount,
         balance: p.balanceDue,
         status: p.balanceDue <= 0 ? 'Paid' : 'Payable',
@@ -2273,6 +2307,48 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       showToast('Enter party name.');
       return;
     }
+    if (editingPartyId) {
+      let next: ErpState = {
+        ...erpState,
+        parties: erpState.parties.map((p) =>
+          p.id === editingPartyId
+            ? {
+                ...p,
+                name: partyForm.name.trim(),
+                type: partyForm.type,
+                phone: partyForm.phone.trim(),
+                email: partyForm.email.trim(),
+                address: partyForm.address.trim(),
+                gstin: partyForm.gstin.trim().toUpperCase(),
+                openingBalance: Number(partyForm.openingBalance) || 0,
+                creditLimit: Number(partyForm.creditLimit) || 0,
+              }
+            : p
+        ),
+      };
+      next = appendAuditLog(
+        next,
+        'Parties',
+        'Updated Party',
+        `${partyForm.name.trim()} (${partyForm.type})`
+      );
+      saveErpState(next);
+      onChangeErpState(next);
+      setShowPartyModal(false);
+      setEditingPartyId(null);
+      setPartyForm({
+        name: '',
+        type: 'customer',
+        phone: '',
+        email: '',
+        address: '',
+        gstin: '',
+        openingBalance: '0',
+        creditLimit: '250000',
+      });
+      showToast(`Updated ${partyForm.type}: ${partyForm.name.trim()}`);
+      return;
+    }
     const newParty: ErpParty = {
       id: `party-${Date.now()}`,
       firmId: erpState.activeFirmId,
@@ -2293,6 +2369,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     saveErpState(next);
     onChangeErpState(next);
     setShowPartyModal(false);
+    setEditingPartyId(null);
     setPartyForm({
       name: '',
       type: 'customer',
@@ -2304,6 +2381,22 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       creditLimit: '250000',
     });
     showToast(`Added ${newParty.type}: ${newParty.name}`);
+  };
+
+  const handleDeleteParty = (partyId: string | undefined, partyName: string) => {
+    if (!partyId) {
+      showToast(`"${partyName}" is auto-synced from Quotes/Orders and cannot be deleted directly.`);
+      return;
+    }
+    if (!window.confirm(`Delete party "${partyName}"?`)) return;
+    let next: ErpState = {
+      ...erpState,
+      parties: erpState.parties.filter((p) => p.id !== partyId),
+    };
+    next = appendAuditLog(next, 'Parties', 'Deleted Party', partyName);
+    saveErpState(next);
+    onChangeErpState(next);
+    showToast(`Deleted party: ${partyName}`);
   };
 
   const handleManualBackup = () => {
@@ -2403,6 +2496,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       badge: unreadCrmLeadCount > 0 ? String(unreadCrmLeadCount) : undefined,
     },
     { id: 'lead_distribution', label: 'Lead Distribution', icon: Share2, adminOnly: true },
+    { id: 'smart_delivery', label: 'Smart Delivery', icon: Truck },
     {
       id: 'stationery_store',
       label: 'Stationery Store',
@@ -2553,6 +2647,13 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       accent: 'text-sky-600 bg-sky-50 border-sky-200',
     },
     {
+      id: 'delivery_report',
+      title: 'Smart Delivery Report',
+      desc: 'Order age, due dates, alerts & delivery status',
+      count: `${firmSaleOrders.length} Orders`,
+      accent: 'text-indigo-700 bg-indigo-50 border-indigo-200',
+    },
+    {
       id: 'bank_report',
       title: 'Bank Report',
       desc: 'Bank accounts ledger & closing balance',
@@ -2591,6 +2692,27 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
       count: `${allFirmSaleOrders.filter((o) => Number(o.advancePaid) > 0 && o.advanceVerificationStatus === 'pending').length} Pending`,
       accent: 'text-amber-700 bg-amber-50 border-amber-200',
       adminOnly: true,
+    },
+    {
+      id: 'dealer_statement',
+      title: 'Dealer Statement',
+      desc: 'Dealer & wholesale party running ledger',
+      count: `${mergedParties.filter((p) => p.type === 'dealer' || p.type === 'wholesale').length} Dealers`,
+      accent: 'text-blue-700 bg-blue-50 border-blue-200',
+    },
+    {
+      id: 'dealer_outstanding',
+      title: 'Dealer Outstanding',
+      desc: 'Pending receivable balance across dealers',
+      count: `${mergedParties.filter((p) => (p.type === 'dealer' || p.type === 'wholesale') && p.receivable > 0).length} Due`,
+      accent: 'text-amber-700 bg-amber-50 border-amber-200',
+    },
+    {
+      id: 'dealer_transactions',
+      title: 'Dealer Transaction History',
+      desc: 'All dealer quotes, orders & payments log',
+      count: 'Live Log',
+      accent: 'text-indigo-700 bg-indigo-50 border-indigo-200',
     },
   ];
   const MOST_USED_REPORTS = ALL_REPORTS.filter(
@@ -3017,6 +3139,90 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
               );
             }
 
+            if (item.id === 'parties') {
+              const isPartiesActive = section === 'parties';
+              const partySubItems: Array<{
+                id: 'customer' | 'dealer' | 'wholesale' | 'dealer_ledger';
+                label: string;
+                addType?: 'customer' | 'dealer' | 'wholesale';
+              }> = [
+                { id: 'customer', label: 'Customer Master', addType: 'customer' },
+                { id: 'dealer', label: 'Dealer Master', addType: 'dealer' },
+                { id: 'wholesale', label: 'Wholesale Parties', addType: 'wholesale' },
+                { id: 'dealer_ledger', label: 'Dealer Ledger' },
+              ];
+              return (
+                <div key="parties-accordion" className="space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPartiesMenuOpen((open) => !open);
+                      setSection('parties');
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all ${
+                      isPartiesActive || partiesMenuOpen
+                        ? 'bg-[#232b45] text-white'
+                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      <Users className="h-4 w-4 shrink-0 text-white" />
+                      <span className="truncate">Parties</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[10px] min-w-[20px] text-center px-1.5 py-0.5 rounded-full font-mono border bg-white/5 border-white/20 text-slate-300">
+                        {mergedParties.length}
+                      </span>
+                      {partiesMenuOpen ? (
+                        <ChevronUp className="h-3.5 w-3.5 text-slate-300" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 text-slate-300" />
+                      )}
+                    </span>
+                  </button>
+                  {partiesMenuOpen && (
+                    <div className="rounded-lg bg-[#101627] py-1 space-y-0.5 border border-slate-800/70">
+                      {partySubItems.map((sub) => (
+                        <div
+                          key={sub.id}
+                          className={`flex items-center justify-between rounded-md transition-colors ${
+                            isPartiesActive && partiesSubTab === sub.id
+                              ? 'bg-[#232c49] text-white'
+                              : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPartiesSubTab(sub.id);
+                              setSection('parties');
+                            }}
+                            className="flex-1 text-left pl-9 pr-2 py-2 text-[12px] font-medium"
+                          >
+                            {sub.label}
+                          </button>
+                          {sub.addType && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPartyForm((prev) => ({ ...prev, type: sub.addType! }));
+                                setShowPartyModal(true);
+                              }}
+                              title={`Add ${sub.label}`}
+                              className="px-2.5 py-2 text-slate-300 hover:text-white hover:bg-white/10 rounded-r-md transition-colors"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
             const Icon = item.icon;
             const isActive = item.id === section;
             return (
@@ -3030,6 +3236,8 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     onOpenCrm();
                   } else if (item.id === 'lead_distribution' && isAdmin && onOpenLeadDistribution) {
                     onOpenLeadDistribution();
+                  } else if (item.id === 'smart_delivery' && onOpenSmartDelivery) {
+                    onOpenSmartDelivery();
                   } else if (item.id === 'stationery_store' && onOpenStationeryStore) {
                     onOpenStationeryStore();
                   } else {
@@ -4251,11 +4459,52 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
           )}
 
           {/* ---------------- 2. PARTIES ---------------- */}
-          {section === 'parties' && (
+          {section === 'parties' && (() => {
+            const dealerWholesaleParties = mergedParties.filter(
+              (p) => p.type === 'dealer' || p.type === 'wholesale'
+            );
+            const activeDealerParty =
+              dealerWholesaleParties.find((p) => p.name === selectedDealerName) ||
+              dealerWholesaleParties[0];
+            const dealerTxs = activeDealerParty
+              ? allTransactions.filter(
+                  (tx) =>
+                    tx.type === 'Sale Order' &&
+                    tx.party.trim().toLowerCase() === activeDealerParty.name.trim().toLowerCase()
+                )
+              : [];
+
+            const filteredParties = mergedParties.filter((p) => {
+              if (partiesSubTab === 'customer' && p.type !== 'customer' && p.type !== 'supplier') {
+                return false;
+              }
+              if (partiesSubTab === 'dealer' && p.type !== 'dealer') return false;
+              if (partiesSubTab === 'wholesale' && p.type !== 'wholesale') return false;
+              if (partiesSubTab === 'dealer_ledger' && p.type !== 'dealer' && p.type !== 'wholesale') {
+                return false;
+              }
+              const q = partiesSearch.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                p.name.toLowerCase().includes(q) ||
+                (p.phone || '').toLowerCase().includes(q) ||
+                p.type.toLowerCase().includes(q)
+              );
+            });
+
+            return (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-extrabold text-slate-900 m-0">Parties (Customers & Suppliers)</h2>
+                  <h2 className="text-lg font-extrabold text-slate-900 m-0">
+                    {partiesSubTab === 'dealer'
+                      ? 'Dealer Master'
+                      : partiesSubTab === 'wholesale'
+                        ? 'Wholesale Parties'
+                        : partiesSubTab === 'dealer_ledger'
+                          ? 'Dealer Ledger'
+                          : 'Customer Master (Customers & Suppliers)'}
+                  </h2>
                   <p className="text-xs text-slate-500 m-0">
                     Auto-synced with Estimations, Sale Orders & Purchases for {activeFirm.name}
                   </p>
@@ -4292,82 +4541,320 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setShowPartyModal(true)}
+                    onClick={() => {
+                      setEditingPartyId(null);
+                      setPartyForm({
+                        name: '',
+                        type:
+                          partiesSubTab === 'dealer'
+                            ? 'dealer'
+                            : partiesSubTab === 'wholesale'
+                              ? 'wholesale'
+                              : 'customer',
+                        phone: '',
+                        email: '',
+                        address: '',
+                        gstin: '',
+                        openingBalance: '0',
+                        creditLimit: '250000',
+                      });
+                      setShowPartyModal(true);
+                    }}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
                   >
-                    <Plus className="h-4 w-4" /> Add Party
+                    <Plus className="h-4 w-4" />
+                    {partiesSubTab === 'dealer'
+                      ? 'Add Dealer'
+                      : partiesSubTab === 'wholesale'
+                        ? 'Add Wholesale Party'
+                        : 'Add Party'}
                   </button>
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
-                    <tr>
-                      <th className="px-4 py-3">Party Name</th>
-                      <th className="px-4 py-3">Type</th>
-                      <th className="px-4 py-3">Phone</th>
-                      <th className="px-4 py-3 text-center">Quotes / Orders</th>
-                      <th className="px-4 py-3 text-right">Receivable</th>
-                      <th className="px-4 py-3 text-right">Payable</th>
-                      <th className="px-4 py-3 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {mergedParties
-                      .filter((p) => {
-                        const q = partiesSearch.trim().toLowerCase();
-                        if (!q) return true;
-                        return (
-                          p.name.toLowerCase().includes(q) ||
-                          (p.phone || '').toLowerCase().includes(q) ||
-                          p.type.toLowerCase().includes(q)
-                        );
-                      })
-                      .map((p) => (
-                      <tr key={`${p.type}-${p.name}`} className="hover:bg-blue-50/40">
-                        <td className="px-4 py-3 font-bold text-slate-900">{p.name}</td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                              p.type === 'customer'
-                                ? 'bg-blue-50 text-blue-700'
-                                : 'bg-amber-50 text-amber-700'
-                            }`}
-                          >
-                            {p.type}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-slate-600">{p.phone || '—'}</td>
-                        <td className="px-4 py-3 text-center font-mono">
-                          {p.estCount} Q / {p.orderCount} SO
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-emerald-700">
-                          ₹{fmtINR(p.receivable)}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-rose-600">
-                          ₹{fmtINR(p.payable)}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedPartyName(p.name);
-                              setActiveReport('party_statement');
-                              setSection('reports');
-                            }}
-                            className="text-blue-600 hover:underline font-bold"
-                          >
-                            Statement →
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              {/* Sub-tab switcher pills */}
+              <div className="flex flex-wrap items-center gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 shadow-xs w-fit">
+                {(
+                  [
+                    { id: 'customer', label: 'Customer Master' },
+                    { id: 'dealer', label: 'Dealer Master' },
+                    { id: 'wholesale', label: 'Wholesale Parties' },
+                    { id: 'dealer_ledger', label: 'Dealer Ledger' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setPartiesSubTab(t.id)}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      partiesSubTab === t.id
+                        ? 'bg-[#1e2235] text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
               </div>
+
+              {(() => {
+                const isDealerTab = partiesSubTab !== 'customer';
+                const activeCust =
+                  filteredParties.find((p) => p.name === selectedPartyName) ||
+                  filteredParties[0];
+                const custTxs = activeCust
+                  ? allTransactions.filter(
+                      (tx) =>
+                        (!isDealerTab || tx.type === 'Sale Order') &&
+                        tx.party.trim().toLowerCase() === activeCust.name.trim().toLowerCase()
+                    )
+                  : [];
+                return (
+                  <div className="flex flex-col lg:flex-row gap-4 items-stretch min-h-[520px]">
+                    {/* Left Master List (Vyapar-style) */}
+                    <div className="w-full lg:w-80 shrink-0 bg-white rounded-xl border border-slate-200 shadow-xs flex flex-col overflow-hidden">
+                      <div className="p-2.5 border-b border-slate-200 bg-slate-50/70">
+                        <div className="relative flex items-center">
+                          <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5" />
+                          <input
+                            type="text"
+                            value={partiesSearch}
+                            onChange={(e) => setPartiesSearch(e.target.value)}
+                            placeholder="Search Party Name"
+                            className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-12 px-3.5 py-2 bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500">
+                        <span className="col-span-8">Party Name</span>
+                        <span className="col-span-4 text-right">Amount</span>
+                      </div>
+                      <div className="flex-1 overflow-y-auto max-h-[520px] divide-y divide-slate-100">
+                        {filteredParties.map((p) => {
+                          const isSelected = activeCust?.name === p.name;
+                          const netAmt = p.receivable > 0 ? p.receivable : p.payable > 0 ? -p.payable : 0;
+                          return (
+                            <button
+                              key={`${p.type}-${p.name}`}
+                              type="button"
+                              onClick={() => setSelectedPartyName(p.name)}
+                              className={`w-full grid grid-cols-12 items-center px-3.5 py-2.5 text-left text-xs transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-blue-50/90 border-l-4 border-l-blue-600'
+                                  : 'hover:bg-slate-50'
+                              }`}
+                            >
+                              <span className="col-span-8 font-semibold text-slate-800 truncate pr-2">
+                                {p.name}
+                              </span>
+                              <span
+                                className={`col-span-4 text-right font-mono font-bold ${
+                                  netAmt < 0 ? 'text-rose-600' : 'text-emerald-600'
+                                }`}
+                              >
+                                {Math.abs(netAmt).toFixed(2)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                        {filteredParties.length === 0 && (
+                          <div className="p-6 text-center text-xs text-slate-400">
+                            No parties found in this category.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Right Detail & Transactions Pane */}
+                    <div className="flex-1 min-w-0 flex flex-col gap-3">
+                      {activeCust ? (
+                        <>
+                          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-2">
+                                <h3 className="text-base font-extrabold text-slate-900 m-0">
+                                  {activeCust.name}
+                                </h3>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                    activeCust.type === 'customer'
+                                      ? 'bg-blue-50 text-blue-700'
+                                      : activeCust.type === 'dealer'
+                                        ? 'bg-indigo-50 text-indigo-700'
+                                        : activeCust.type === 'wholesale'
+                                          ? 'bg-emerald-50 text-emerald-700'
+                                          : 'bg-amber-50 text-amber-700'
+                                  }`}
+                                >
+                                  {activeCust.type}
+                                </span>
+                                <div className="relative inline-block text-left align-middle">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const rowKey = `${activeCust.type}-${activeCust.name}`;
+                                      setOpenPartyMenuKey((cur) => (cur === rowKey ? null : rowKey));
+                                    }}
+                                    title="More actions"
+                                    aria-label="More actions"
+                                    className="inline-flex items-center justify-center p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    <MoreVertical className="h-4 w-4" />
+                                  </button>
+                                  {openPartyMenuKey === `${activeCust.type}-${activeCust.name}` && (
+                                    <div
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="absolute right-0 mt-1 w-32 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-40 text-left"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setOpenPartyMenuKey(null);
+                                          setEditingPartyId(activeCust.id || null);
+                                          setPartyForm({
+                                            name: activeCust.name,
+                                            type: activeCust.type,
+                                            phone: activeCust.phone || '',
+                                            email: activeCust.email || '',
+                                            address: activeCust.address || '',
+                                            gstin: activeCust.gstin || '',
+                                            openingBalance: String(activeCust.openingBalance || 0),
+                                            creditLimit: String(activeCust.creditLimit || 250000),
+                                          });
+                                          setShowPartyModal(true);
+                                        }}
+                                        className="w-full px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 flex items-center gap-2 cursor-pointer"
+                                      >
+                                        <Pencil className="h-3.5 w-3.5" />
+                                        Edit
+                                      </button>
+                                      {activeCust.id && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenPartyMenuKey(null);
+                                            handleDeleteParty(activeCust.id, activeCust.name);
+                                          }}
+                                          className="w-full px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                          Delete
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 font-mono">
+                                <span>Phone: {activeCust.phone || '—'}</span>
+                                {activeCust.address && <span>· {activeCust.address}</span>}
+                                {activeCust.gstin && <span>· GSTIN: {activeCust.gstin}</span>}
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <span className="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-mono font-bold">
+                                Receivable: ₹{fmtINR(activeCust.receivable)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedPartyName(activeCust.name);
+                                  setActiveReport(
+                                    activeCust.type === 'dealer' || activeCust.type === 'wholesale'
+                                      ? 'dealer_statement'
+                                      : 'party_statement'
+                                  );
+                                  setSection('reports');
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer"
+                              >
+                                Statement →
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="bg-white rounded-xl border border-slate-200 shadow-xs flex-1 flex flex-col overflow-hidden">
+                            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-slate-50/50">
+                              <h4 className="text-xs font-extrabold text-slate-800 m-0">
+                                Transactions ({custTxs.length})
+                              </h4>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const header = ['Type', 'Number', 'Date', 'Total', 'Balance'];
+                                  const rows = custTxs.map((tx) => [
+                                    tx.type,
+                                    tx.refNo,
+                                    tx.date,
+                                    tx.amount.toFixed(2),
+                                    tx.balance.toFixed(2),
+                                  ]);
+                                  const csv = [header, ...rows]
+                                    .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
+                                    .join('\n');
+                                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                                  const url = URL.createObjectURL(blob);
+                                  const a = document.createElement('a');
+                                  a.href = url;
+                                  a.download = `${activeCust.name.replace(/\s+/g, '_')}_Transactions.csv`;
+                                  a.click();
+                                  URL.revokeObjectURL(url);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                <FileSpreadsheet className="h-3.5 w-3.5" /> Excel / CSV
+                              </button>
+                            </div>
+                            <div className="overflow-x-auto flex-1">
+                              <table className="w-full text-xs text-left">
+                                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
+                                  <tr>
+                                    <th className="px-4 py-2.5">Type</th>
+                                    <th className="px-4 py-2.5">Number</th>
+                                    <th className="px-4 py-2.5">Date</th>
+                                    <th className="px-4 py-2.5 text-right">Total</th>
+                                    <th className="px-4 py-2.5 text-right">Balance</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {custTxs.map((tx) => (
+                                    <tr key={tx.id} className="hover:bg-slate-50">
+                                      <td className="px-4 py-2.5 font-semibold text-slate-800">{tx.type}</td>
+                                      <td className="px-4 py-2.5 font-mono font-bold text-slate-900">{tx.refNo}</td>
+                                      <td className="px-4 py-2.5 font-mono text-slate-600">{tx.date}</td>
+                                      <td className="px-4 py-2.5 text-right font-mono font-bold">
+                                        ₹{fmtINR(tx.amount)}
+                                      </td>
+                                      <td className="px-4 py-2.5 text-right font-mono font-bold text-emerald-700">
+                                        {tx.balance > 0 ? `₹${fmtINR(tx.balance)}` : '₹0.00'}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                  {custTxs.length === 0 && (
+                                    <tr>
+                                      <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
+                                        No transactions for {activeCust.name} yet.
+                                      </td>
+                                    </tr>
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-xs text-slate-400">
+                          Select a party from the left list to view details &amp; transactions.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
-          )}
+            );
+          })()}
 
           {/* ---------------- 3. ITEMS ---------------- */}
           {section === 'items' && (
@@ -4432,7 +4919,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 ))}
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+              <div className="bg-white rounded-xl border border-slate-200 overflow-visible shadow-xs">
                 <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
                   <span className="text-xs font-extrabold text-slate-900">
                     Saved ST-A Custom Products ({savedCustomProducts.length})
@@ -5511,7 +5998,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                           </div>
                         </div>
 
-                        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+                        <div className="bg-white rounded-xl border border-slate-200 overflow-visible shadow-xs">
                           <table className="w-full text-xs text-left">
                             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                               <tr>
@@ -5632,7 +6119,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                       </div>
                     </div>
 
-                    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+                    <div className="bg-white rounded-xl border border-slate-200 overflow-visible shadow-xs">
                 <table className="w-full text-xs text-left">
                         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                           <tr>
@@ -5846,7 +6333,26 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (activeReport === 'estimation_report') {
+                    if (activeReport === 'delivery_report') {
+                      const trackingRaw = localStorage.getItem('nsdw_smart_delivery_tracking_v1');
+                      const trackingMap = trackingRaw ? JSON.parse(trackingRaw) : {};
+                      exportCsv(
+                        'Smart_Delivery_Report.csv',
+                        ['Order No', 'Customer', 'Location', 'Order Date', 'Due Date', 'Status', 'Actual Delivery Date'],
+                        firmSaleOrders.map((o) => {
+                          const tr = trackingMap[o.id];
+                          return [
+                            o.orderNo,
+                            o.client,
+                            o.location || '',
+                            o.orderDate,
+                            o.dueDate,
+                            tr?.delivered ? 'Delivered' : 'Pending',
+                            tr?.actualDeliveryDate || '',
+                          ];
+                        })
+                      );
+                    } else if (activeReport === 'estimation_report') {
                       exportCsv(
                         'Estimation_Report.csv',
                         ['Est No', 'Date', 'Client', 'Phone', 'Qty', 'Grand Total'],
@@ -5998,7 +6504,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 </button>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+              <div className="bg-white rounded-xl border border-slate-200 overflow-visible shadow-xs">
                 {activeReport === 'daybook' ? (
                   <div>
                     {/* Vyapar-style Daybook Filter Bar */}
@@ -7050,7 +7556,15 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                       </table>
                     </div>
                   );
-                })() : (
+                })() : activeReport === 'delivery_report' ? (
+                  <div className="p-4 bg-[#f4f6fb]">
+                    <SmartDeliveryReportDashboard
+                      orders={firmSaleOrders}
+                      staffNames={(erpState.users || []).map((u) => u.name).filter(Boolean)}
+                      onOpenFullDashboard={onOpenSmartDelivery}
+                    />
+                  </div>
+                ) : (
                 <>
                 <table className="w-full text-xs text-left">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
@@ -7100,6 +7614,36 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                             return tx.date === new Date().toISOString().slice(0, 10);
                           if (activeReport === 'party_statement' && selectedPartyName)
                             return tx.party.toLowerCase() === selectedPartyName.toLowerCase();
+                          if (activeReport === 'dealer_statement') {
+                            if (tx.type !== 'Sale Order') return false;
+                            const dealerNames = new Set(
+                              mergedParties
+                                .filter((p) => p.type === 'dealer' || p.type === 'wholesale')
+                                .map((p) => p.name.trim().toLowerCase())
+                            );
+                            if (selectedPartyName) {
+                              return tx.party.trim().toLowerCase() === selectedPartyName.trim().toLowerCase();
+                            }
+                            return dealerNames.has(tx.party.trim().toLowerCase());
+                          }
+                          if (activeReport === 'dealer_outstanding') {
+                            if (tx.type !== 'Sale Order') return false;
+                            const dealerNames = new Set(
+                              mergedParties
+                                .filter((p) => p.type === 'dealer' || p.type === 'wholesale')
+                                .map((p) => p.name.trim().toLowerCase())
+                            );
+                            return dealerNames.has(tx.party.trim().toLowerCase()) && tx.balance > 0;
+                          }
+                          if (activeReport === 'dealer_transactions') {
+                            if (tx.type !== 'Sale Order') return false;
+                            const dealerNames = new Set(
+                              mergedParties
+                                .filter((p) => p.type === 'dealer' || p.type === 'wholesale')
+                                .map((p) => p.name.trim().toLowerCase())
+                            );
+                            return dealerNames.has(tx.party.trim().toLowerCase());
+                          }
                           return true;
                         })
                         .map((tx) => (
@@ -7366,7 +7910,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     </div>
 
                     {/* Table */}
-                    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+                    <div className="bg-white rounded-xl border border-slate-200 overflow-visible shadow-xs">
                       <div className="overflow-x-auto">
                         <table className="w-full text-xs text-left">
                           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
@@ -7602,7 +8146,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 </h3>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">Centimeters (cm)</label>
-                  <input
+                  <NumericInput
                     type="number"
                     value={utilCm}
                     onChange={(e) => setUtilCm(e.target.value)}
@@ -7636,7 +8180,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-slate-600 mb-1">Base Amount (₹)</label>
-                    <input
+                    <NumericInput
                       type="number"
                       value={utilGstBase}
                       onChange={(e) => setUtilGstBase(e.target.value)}
@@ -7953,7 +8497,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                                         Returned
                                       </span>
                                     ) : (
-                                      <input
+                                      <NumericInput
                                         type="number"
                                         min={0}
                                         max={maxRem}
@@ -8027,7 +8571,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Amount (₹) *</label>
-                <input
+                <NumericInput
                   type="number"
                   required
                   min="1"
@@ -8222,7 +8766,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                                 </td>
                                 <td className="px-2 py-1.5 text-right font-mono">{sold}</td>
                                 <td className="px-2.5 py-1.5 text-right">
-                                  <input
+                                  <NumericInput
                                     type="number"
                                     min={0}
                                     max={sold}
@@ -8596,7 +9140,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Total Amount (₹)</label>
-                <input
+                <NumericInput
                   type="number"
                   required
                   min="1"
@@ -8629,7 +9173,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     <span>Paid</span>
                   </label>
                 </div>
-                <input
+                <NumericInput
                   type="number"
                   min="0"
                   step="any"
@@ -8668,10 +9212,15 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
             className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-5 space-y-3.5"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-              <h3 className="text-sm font-extrabold text-slate-900 m-0">Add New Party</h3>
+              <h3 className="text-sm font-extrabold text-slate-900 m-0">
+                {editingPartyId ? 'Edit Party' : 'Add New Party'}
+              </h3>
               <button
                 type="button"
-                onClick={() => setShowPartyModal(false)}
+                onClick={() => {
+                  setShowPartyModal(false);
+                  setEditingPartyId(null);
+                }}
                 className="p-1 text-slate-400 hover:text-slate-700"
               >
                 <X className="h-4 w-4" />
@@ -8695,11 +9244,16 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 <select
                   value={partyForm.type}
                   onChange={(e) =>
-                    setPartyForm({ ...partyForm, type: e.target.value as 'customer' | 'supplier' })
+                    setPartyForm({
+                      ...partyForm,
+                      type: e.target.value as 'customer' | 'supplier' | 'dealer' | 'wholesale',
+                    })
                   }
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
                 >
                   <option value="customer">Customer</option>
+                  <option value="dealer">Dealer</option>
+                  <option value="wholesale">Wholesale</option>
                   <option value="supplier">Supplier</option>
                 </select>
               </div>
@@ -8735,7 +9289,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Opening Balance (₹)</label>
-                <input
+                <NumericInput
                   type="number"
                   value={partyForm.openingBalance}
                   onChange={(e) => setPartyForm({ ...partyForm, openingBalance: e.target.value })}
@@ -8744,7 +9298,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Credit Limit (₹)</label>
-                <input
+                <NumericInput
                   type="number"
                   value={partyForm.creditLimit}
                   onChange={(e) => setPartyForm({ ...partyForm, creditLimit: e.target.value })}

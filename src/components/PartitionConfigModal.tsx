@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Check, Sliders, Plus, Trash2, AlertTriangle, Eye, Layers } from 'lucide-react';
 import type { ColumnPartitionConfig } from '../types/quotation';
+import { NumericInput } from './NumericInput';
 
 interface PartitionModalProps {
   isOpen: boolean;
@@ -448,7 +449,7 @@ export const PartitionConfigModal: React.FC<PartitionModalProps> = ({
                       <span className="truncate">{col.name}</span>
                       <div className="flex items-center gap-1 bg-slate-900/95 px-1.5 py-0.5 rounded border border-cyan-800/60 shrink-0 shadow-sm">
                         <span className="text-[10px] text-cyan-400 font-mono font-bold">W:</span>
-                        <input
+                        <NumericInput
                           type="number"
                           step="0.01"
                           min="5"
@@ -509,7 +510,7 @@ export const PartitionConfigModal: React.FC<PartitionModalProps> = ({
                       <div className="flex items-center gap-1.5 mt-1.5">
                         <span className="text-[10px] text-slate-400 font-mono">Width:</span>
                         <div className="flex items-center gap-1 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-700">
-                          <input
+                          <NumericInput
                             type="number"
                             step="0.01"
                             min="5"
@@ -594,7 +595,7 @@ export const PartitionConfigModal: React.FC<PartitionModalProps> = ({
                           <div className="flex items-center gap-2">
                             <div className="flex-1 flex items-center gap-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1">
                               <span className="text-[10px] text-slate-400 font-mono">Raw:</span>
-                              <input
+                              <NumericInput
                                 type="number"
                                 step="0.1"
                                 value={sec.rawHeightCm}

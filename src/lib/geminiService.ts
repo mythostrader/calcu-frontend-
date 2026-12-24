@@ -440,7 +440,7 @@ function formatGroundingContextForPrompt(quote: VerifiedCalculatorQuote): string
       ? `SS304 Mesh Grill: ${b.ss304Rungs} rungs @ ₹${b.ss304RateY} = +₹${b.ss304Total.toLocaleString('en-IN')}`
       : null,
     quote.fertechPoliEnabled
-      ? `Fertech Poli Profile: ${b.fertechPoliRunningLength} cm @ ₹${b.fertechPoliRate}/600cm = +₹${(b.fertechPoliTotal || 0).toLocaleString('en-IN')}`
+      ? `Custom Polipipe: ${b.fertechPoliRunningLength} cm @ ₹${b.fertechPoliRate}/600cm = +₹${(b.fertechPoliTotal || 0).toLocaleString('en-IN')}`
       : null,
     quote.pattaKambiEnabled && b.pattaKambiCost
       ? `Patta Kambi Cost: ${b.pattaKambiCost.sqft} SQ.FT × ₹${b.pattaKambiCost.xValue}/sq.ft = +₹${b.pattaKambiCost.amount}`

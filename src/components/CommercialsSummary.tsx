@@ -1,6 +1,7 @@
 import React from 'react';
 import type { CommercialTerms, QuotationLineItem } from '../types/quotation';
-import { calculateCommercialTotals } from '../lib/calculator';
+import { calculateCommercialTotals } from '../lib/calculator';import { NumericInput } from './NumericInput';
+
 import {
   CreditCard,
   CheckCircle,
@@ -122,7 +123,7 @@ export const CommercialsSummary: React.FC<CommercialsSummaryProps> = ({
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-400">Custom Percentage:</span>
                   <div className="flex items-center gap-1">
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       max="100"

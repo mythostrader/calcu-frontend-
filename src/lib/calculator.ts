@@ -385,6 +385,7 @@ export function calculateItemPrice(input: ItemConfigInput): CalculationBreakdown
     fertechPoliConfig,
     pattaKambiEnabled = false,
     pattaKambiXValue = 50,
+    patta,
     accessories,
     quantity,
     priceIncreasePercentage = 0,
@@ -920,6 +921,18 @@ export function calculateItemPrice(input: ItemConfigInput): CalculationBreakdown
     accessories.simpleDesign,
     customRates?.simpleDesignRate ?? priceMaster?.accessories?.simpleDesign ?? 200
   );
+
+  // PATTA: Amount = (Total CM / 600) × X, Qty optional (defaults to 1)
+  if (patta && patta.amount !== 0) {
+    accessoriesTotal += patta.amount;
+    accessoriesList.push({
+      id: 'patta',
+      name: `Patta (${patta.totalCm} cm ÷ 600 × ₹${patta.xValue}${patta.qty > 1 ? ` × ${patta.qty} Qty` : ''})`,
+      qty: patta.qty,
+      unitPrice: Math.round(((patta.totalCm / 600) * patta.xValue) * 100) / 100,
+      total: patta.amount,
+    });
+  }
 
   // Patta Kambi Cost (Standard Catalog Mode)
   // Formula: Area = (width * height) / 929.0304 sqft; amount = sqft * xValue

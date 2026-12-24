@@ -19,9 +19,12 @@ import {
   buildDefaultExtraGrillOptions,
 } from '../lib/calculator';
 import { usePriceMaster } from '../context/PriceMasterContext';
-import { ACCESSORIES_CATALOG, DOOR_FRAME_RATES } from '../data/pricing';
+import { ACCESSORIES_CATALOG, DOOR_FRAME_RATES, W02_CATALOG, W02W_CATALOG } from '../data/pricing';
 import { PartitionConfigModal } from './PartitionConfigModal';
 import { ShortcutSettingsPanel } from './ShortcutSettingsPanel';
+import { NumericInput } from './NumericInput';
+import { QuickCalculator } from './QuickCalculator';
+
 import {
   SHORTCUTS_EVENT,
   loadShortcutsConfig,
@@ -45,6 +48,12 @@ import {
   Copy,
   Check,
   Ruler,
+  StickyNote,
+  Trash2,
+  Save,
+  Bookmark,
+  ArrowLeftRight,
+  Calculator,
 } from 'lucide-react';
 
 interface ConfigurationFormProps {
@@ -70,15 +79,46 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
     quantity: number;
     basePrice: number;
     marginPct: number;
+    accessories?: AccessoriesSelection;
+    extraGrillOptions?: Record<GrillBarOptionKey, GrillBarOptionSelection>;
+    pattaKambiEnabled?: boolean;
+    pattaKambiXValue?: number;
+    pattaKambiAmount?: number;
+    pattaKambiSqft?: number;
+    pattaKambiCost?: { sqft: string; xValue: number; amount: string };
+    accessoriesList?: import('../types/quotation').AccessoryLineCalculated[];
+    accessoriesTotal?: number;
+    extraGrillBreakdowns?: import('../types/quotation').GrillBarOptionCalculated[];
+    extraGrillTotal?: number;
+    pattaEnabled?: boolean;
+    pattaTotalCm?: number;
+    pattaX?: number;
+    pattaQty?: string;
+    pattaAmount?: number;
   }
   const [customName, setCustomName] = useState<string>('');
   const [customWidth, setCustomWidth] = useState<number>(100);
   const [customHeight, setCustomHeight] = useState<number>(120);
   const [customQty, setCustomQty] = useState<number>(1);
   const [customBasePrice, setCustomBasePrice] = useState<number>(0);
+  const prevCustomExtrasRef = useRef<number>(0);
   const [customMarginPct, setCustomMarginPct] = useState<number>(0);
   const [customSuggestOpen, setCustomSuggestOpen] = useState<boolean>(false);
   const [customStagingList, setCustomStagingList] = useState<CustomDraftItem[]>([]);
+
+  // Custom Mode PATTA: Amount = (Total CM / 600) × X, Qty optional (defaults to 1 when empty)
+  const [pattaEnabled, setPattaEnabled] = useState<boolean>(false);
+  const [pattaTotalCm, setPattaTotalCm] = useState<number>(0);
+  const [pattaX, setPattaX] = useState<number>(0);
+  const [pattaQty, setPattaQty] = useState<string>('');
+  const pattaAmount = useMemo(() => {
+    if (!pattaEnabled) return 0;
+    const cm = Number(pattaTotalCm) || 0;
+    const x = Number(pattaX) || 0;
+    if (cm <= 0 || x === 0) return 0;
+    const q = pattaQty.trim() !== '' && Number(pattaQty) > 0 ? Number(pattaQty) : 1;
+    return Math.round(((cm / 600) * x) * q);
+  }, [pattaEnabled, pattaTotalCm, pattaX, pattaQty]);
 
   const doorSetSuggestions = React.useMemo(() => {
     const list: Array<{
@@ -124,6 +164,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         },
         quantity: 1,
         priceIncreasePercentage: 0,
+        priceMaster: rates,
       }).finalUnitPrice;
       const sillPrice = calculateItemPrice({
         category: 'door_frame',
@@ -150,6 +191,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         },
         quantity: 1,
         priceIncreasePercentage: 0,
+        priceMaster: rates,
       }).finalUnitPrice;
 
       list.push({
@@ -167,6 +209,89 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         basePrice: sillPrice,
       });
     });
+
+    // All Window, Kitchen Window, French Window & Ventilator models (With & Without Shutter)
+    const addCatalogModels = (
+      catalog: typeof W02W_CATALOG,
+      shutterType: 'with_shutter' | 'without_shutter'
+    ) => {
+      catalog.forEach((item) => {
+        const code = item.code.toUpperCase();
+        const cat: ProductCategory = code.startsWith('KW')
+          ? 'kitchen_window'
+          : code.startsWith('FW')
+            ? 'french_window'
+            : code.startsWith('V')
+              ? 'ventilator'
+              : 'window';
+        const numMatch = code.match(/(\d+)/);
+        const pCount = numMatch ? Number(numMatch[1]) : 1;
+        const catalogPrice = calculateItemPrice({
+          category: cat,
+          code,
+          panelCount: pCount,
+          width: item.width,
+          height: item.height,
+          shutterType,
+          ss304Enabled: false,
+          ss304Rate: 0,
+          fertechPoliEnabled: false,
+          fertechPoliRate: 0,
+          fertechPoliShutters: 0,
+          pattaKambiEnabled: false,
+          pattaKambiXValue: 0,
+          accessories: {
+            boxPartition: 0,
+            splitPartition: 0,
+            louverDesign: 0,
+            checkDesign: 0,
+            simpleDesign: 0,
+          },
+          quantity: 1,
+          priceIncreasePercentage: 0,
+          priceMaster: rates,
+        }).finalUnitPrice;
+        const baseName = formatStandardCatalogProductTitle({
+          category: cat,
+          code,
+          panelCount: pCount,
+          shutterType,
+        });
+        list.push({
+          code,
+          name: baseName,
+          width: item.width,
+          height: item.height,
+          basePrice: catalogPrice,
+        });
+        if (cat === 'window' || cat === 'french_window') {
+          const variants = getWindowVariantOptions(
+            pCount,
+            cat === 'french_window' ? 'FW' : 'W'
+          );
+          variants.forEach((v) => {
+            if (!v.variant) return;
+            const vCode = `${cat === 'french_window' ? 'FW' : 'W'}${pCount}${v.variant}`;
+            const vName = formatStandardCatalogProductTitle({
+              category: cat,
+              code: vCode,
+              panelCount: pCount,
+              shutterType,
+            });
+            list.push({
+              code: vCode,
+              name: vName,
+              width: item.width,
+              height: item.height,
+              basePrice: catalogPrice,
+            });
+          });
+        }
+      });
+    };
+
+    addCatalogModels(W02W_CATALOG, 'with_shutter');
+    addCatalogModels(W02_CATALOG, 'without_shutter');
 
     list.push(
       {
@@ -214,7 +339,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
     );
 
     return list;
-  }, []);
+  }, [rates]);
 
   const filteredDoorSetSuggestions = React.useMemo(() => {
     const q = customName.trim().toLowerCase();
@@ -318,6 +443,50 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   const [isAccessoriesMinimized, setIsAccessoriesMinimized] = useState<boolean>(false);
   const [isPriceEditLocked, setIsPriceEditLocked] = useState<boolean>(false);
 
+  // Floating Quick Notepad (persisted in localStorage)
+  interface SavedNoteItem {
+    id: string;
+    title: string;
+    content: string;
+    updatedAt: string;
+  }
+  const [showNotepad, setShowNotepad] = useState<boolean>(false);
+  const [showQuickCalculator, setShowQuickCalculator] = useState<boolean>(false);
+  const [notepadMinimized, setNotepadMinimized] = useState<boolean>(false);
+  const [notepadCopied, setNotepadCopied] = useState<boolean>(false);
+  const [notepadSavedFlash, setNotepadSavedFlash] = useState<boolean>(false);
+  const [showSavedNotesList, setShowSavedNotesList] = useState<boolean>(false);
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
+  const [savedNotes, setSavedNotes] = useState<SavedNoteItem[]>(() => {
+    try {
+      const raw = localStorage.getItem('nsdw_calculator_saved_notes_v1');
+      return raw ? (JSON.parse(raw) as SavedNoteItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('nsdw_calculator_saved_notes_v1', JSON.stringify(savedNotes));
+    } catch {
+      // ignore storage errors
+    }
+  }, [savedNotes]);
+  const [notepadText, setNotepadText] = useState<string>(() => {
+    try {
+      return localStorage.getItem('nsdw_calculator_notepad_v1') || '';
+    } catch {
+      return '';
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('nsdw_calculator_notepad_v1', notepadText);
+    } catch {
+      // ignore storage errors
+    }
+  }, [notepadText]);
+
 
   // Load item into form if editing
   useEffect(() => {
@@ -411,6 +580,23 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         }
         return next;
       });
+    } else if (cat === 'custom') {
+      setSs304Enabled(false);
+      setPattaKambiEnabled(false);
+      setPattaEnabled(false);
+      setPattaTotalCm(0);
+      setPattaX(0);
+      setPattaQty('');
+      setExtraGrillOptions(buildDefaultExtraGrillOptions(rates, false));
+      setAccessories({
+        boxPartition: 0,
+        splitPartition: 0,
+        louverDesign: 0,
+        checkDesign: 0,
+        simpleDesign: 0,
+      });
+      prevCustomExtrasRef.current = 0;
+      setCustomBasePrice(0);
     } else if (cat === 'ventilator') {
       setWidth(60);
       setHeight(45);
@@ -510,26 +696,34 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
 
   useEffect(() => {
     const AUTO_ID = 'auto-window-partition';
+    let layout: ReturnType<typeof calculateWindowPartitions> | null = null;
     if (supportsPartitionVariant && windowVariant !== '' && panelCount >= 1 && panelCount <= 5) {
-      const layout = calculateWindowPartitions(`${seriesPrefix}${panelCount}${windowVariant}`, width, height);
-      if (!layout || layout.boxPartitionLengthCm <= 0) return;
+      layout = calculateWindowPartitions(`${seriesPrefix}${panelCount}${windowVariant}`, width, height);
+    } else if (category === 'custom') {
+      const m = customName.trim().toUpperCase().match(/^(FW|W)(\d+)([A-D]?)\b/);
+      if (m && m[3] && Number(m[2]) >= 1 && Number(m[2]) <= 5) {
+        layout = calculateWindowPartitions(`${m[1]}${m[2]}${m[3]}`, customWidth, customHeight);
+      }
+    }
 
+    if (layout && layout.boxPartitionLengthCm > 0) {
+      const targetLayout = layout;
       setAccessories((prev) => {
         const existing = prev.boxPartitions || [];
         const manualOnly = existing.filter((bp) => bp.id !== AUTO_ID);
         const currentAuto = existing.find((bp) => bp.id === AUTO_ID);
         if (
           currentAuto &&
-          currentAuto.lengthCm === layout.boxPartitionLengthCm &&
-          currentAuto.qty === layout.boxPartitionQty
+          currentAuto.lengthCm === targetLayout.boxPartitionLengthCm &&
+          currentAuto.qty === targetLayout.boxPartitionQty
         ) {
           return prev;
         }
         const updated = [
           {
             id: AUTO_ID,
-            lengthCm: layout.boxPartitionLengthCm,
-            qty: layout.boxPartitionQty,
+            lengthCm: targetLayout.boxPartitionLengthCm,
+            qty: targetLayout.boxPartitionQty,
           },
           ...manualOnly,
         ];
@@ -554,7 +748,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         };
       });
     }
-  }, [category, windowVariant, panelCount, width, height]);
+  }, [category, windowVariant, panelCount, width, height, customName, customWidth, customHeight]);
 
   // Run live calculation (memoized to avoid recomputing on unrelated UI state changes)
   const liveCalculation = useMemo(
@@ -563,8 +757,8 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         category,
         code: effectiveCode,
         panelCount,
-        width,
-        height,
+        width: category === 'custom' ? customWidth : width,
+        height: category === 'custom' ? customHeight : height,
         shutterType,
         doorSection,
         withSill,
@@ -577,6 +771,15 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         fertechPoliConfig: fertechConfig,
         pattaKambiEnabled,
         pattaKambiXValue,
+        patta:
+          category !== 'custom' && pattaEnabled && pattaAmount !== 0
+            ? {
+                totalCm: Number(pattaTotalCm) || 0,
+                xValue: Number(pattaX) || 0,
+                qty: pattaQty.trim() !== '' && Number(pattaQty) > 0 ? Number(pattaQty) : 1,
+                amount: pattaAmount,
+              }
+            : undefined,
         accessories,
         quantity,
         priceIncreasePercentage: priceIncreasePct,
@@ -588,6 +791,8 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
       panelCount,
       width,
       height,
+      customWidth,
+      customHeight,
       shutterType,
       doorSection,
       withSill,
@@ -600,6 +805,11 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
       fertechConfig,
       pattaKambiEnabled,
       pattaKambiXValue,
+      pattaEnabled,
+      pattaTotalCm,
+      pattaX,
+      pattaQty,
+      pattaAmount,
       accessories,
       quantity,
       priceIncreasePct,
@@ -609,6 +819,108 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
 
   const finalResolvedCode =
     supportsPartitionVariant && windowVariant ? effectiveCode : liveCalculation.matchedCatalogCode;
+
+  // Auto-add/sync Patta Kambi, Patta, Grills & Accessories extras directly into Custom Mode Base Price
+  const customExtrasAmount = useMemo(
+    () =>
+      Math.round(
+        (Number(liveCalculation.pattaKambiAmount) || 0) +
+          (Number(liveCalculation.extraGrillTotal) || 0) +
+          (Number(liveCalculation.accessoriesTotal) || 0) +
+          pattaAmount
+      ),
+    [
+      liveCalculation.pattaKambiAmount,
+      liveCalculation.extraGrillTotal,
+      liveCalculation.accessoriesTotal,
+      pattaAmount,
+    ]
+  );
+
+  useEffect(() => {
+    if (category !== 'custom') {
+      prevCustomExtrasRef.current = 0;
+      return;
+    }
+    if (!customName.trim()) {
+      prevCustomExtrasRef.current = customExtrasAmount;
+      return;
+    }
+    const delta = customExtrasAmount - prevCustomExtrasRef.current;
+    if (delta !== 0) {
+      prevCustomExtrasRef.current = customExtrasAmount;
+      setCustomBasePrice((prev) => Math.max(0, prev + delta));
+    }
+  }, [category, customName, customExtrasAmount]);
+
+  // Ensure Custom Mode grill rates stay synced with Standard Catalog Price Master (never stuck at 0)
+  useEffect(() => {
+    if (category !== 'custom') return;
+    setExtraGrillOptions((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const meta of EXTRA_GRILL_BAR_META) {
+        const cur = next[meta.key];
+        const masterRate = rates?.[meta.priceMasterKey] ?? meta.defaultRate;
+        if (!cur?.enabled && (!cur?.rate || cur.rate === 0) && masterRate > 0) {
+          next[meta.key] = { ...cur, rate: masterRate };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [category, rates]);
+
+  // When a Standard Catalog Window/Ventilator model is active in Custom Mode and Width/Height changes,
+  // auto-update Base Price to the exact Standard Catalog price for those dimensions (+ current extras).
+  useEffect(() => {
+    if (category !== 'custom') return;
+    const trimmed = customName.trim().toUpperCase();
+    const m = trimmed.match(/^(FW|KW|W|VF|V)(\d+)([A-D]?)\b/);
+    if (!m) return;
+    const prefix = m[1];
+    const pCount = Number(m[2]) || 1;
+    const code = `${prefix}${m[2]}${m[3] || ''}`;
+    const cat: ProductCategory =
+      prefix === 'KW'
+        ? 'kitchen_window'
+        : prefix === 'FW'
+          ? 'french_window'
+          : prefix === 'V' || prefix === 'VF'
+            ? 'ventilator'
+            : 'window';
+    const isWithout = customName.toLowerCase().includes('without shutter');
+    const calc = calculateItemPrice({
+      category: cat,
+      code,
+      panelCount: pCount,
+      width: customWidth,
+      height: customHeight,
+      shutterType: isWithout ? 'without_shutter' : 'with_shutter',
+      ss304Enabled: false,
+      ss304Rate: 0,
+      fertechPoliEnabled: false,
+      fertechPoliRate: 0,
+      fertechPoliShutters: 0,
+      pattaKambiEnabled: false,
+      pattaKambiXValue: 0,
+      accessories: {
+        boxPartition: 0,
+        splitPartition: 0,
+        louverDesign: 0,
+        checkDesign: 0,
+        simpleDesign: 0,
+      },
+      quantity: 1,
+      priceIncreasePercentage: 0,
+      priceMaster: rates,
+    });
+    const catalogBase = Math.round(calc.finalUnitPrice || 0);
+    if (catalogBase > 0) {
+      prevCustomExtrasRef.current = customExtrasAmount;
+      setCustomBasePrice(catalogBase + customExtrasAmount);
+    }
+  }, [category, customName, customWidth, customHeight, rates]);
 
   const autoFormattedTitle = formatStandardCatalogProductTitle({
     category,
@@ -641,6 +953,11 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
       fertechPoliConfig: fertechConfig,
       pattaKambiEnabled,
       pattaKambiXValue,
+      pattaEnabled,
+      pattaTotalCm,
+      pattaX,
+      pattaQty,
+      pattaAmount,
       accessories,
       quantity,
       priceIncreasePercentage: priceIncreasePct,
@@ -665,6 +982,10 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
       setFertechHasPartition(false);
       setFertechColumns([]);
       setPattaKambiEnabled(false);
+      setPattaEnabled(false);
+      setPattaTotalCm(0);
+      setPattaX(0);
+      setPattaQty('');
       setAccessories({
         boxPartition: 0,
         splitPartition: 0,
@@ -721,9 +1042,9 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
     if (liveCalculation.fertechPoliEnabled && liveCalculation.fertechPoliTotal) {
       const pDetails = liveCalculation.fertechPoliDetails;
       if (pDetails?.hasPartition) {
-        lines.push(`• Fertech Poli Profile (Partitioned - ${pDetails.sectionsCount} Sections): ${liveCalculation.fertechPoliRunningLength?.toFixed(1)} cm (+₹${liveCalculation.fertechPoliTotal.toLocaleString('en-IN')})`);
+        lines.push(`• Custom Polipipe (Partitioned - ${pDetails.sectionsCount} Sections): ${liveCalculation.fertechPoliRunningLength?.toFixed(1)} cm (+₹${liveCalculation.fertechPoliTotal.toLocaleString('en-IN')})`);
       } else {
-        lines.push(`• Fertech Poli Profile (${liveCalculation.fertechPoliShutters} Shutter): ${liveCalculation.fertechPoliRunningLength?.toFixed(1)} cm (+₹${liveCalculation.fertechPoliTotal.toLocaleString('en-IN')})`);
+        lines.push(`• Custom Polipipe (${liveCalculation.fertechPoliShutters} Shutter): ${liveCalculation.fertechPoliRunningLength?.toFixed(1)} cm (+₹${liveCalculation.fertechPoliTotal.toLocaleString('en-IN')})`);
       }
     }
     if (liveCalculation.ss304Enabled) {
@@ -785,11 +1106,130 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
 
   type StandardAccessoryKey = 'splitPartition' | 'louverDesign' | 'checkDesign' | 'simpleDesign' | 'boxPartition';
 
+  const adjustAccessoryQty = (
+    list: import('../types/quotation').BoxPartitionItem[],
+    targetId: string,
+    delta: number
+  ) =>
+    list
+      .map((item) => {
+        if (item.id !== targetId) return item;
+        const newQty = item.qty + delta;
+        if (newQty <= 0) return { ...item, qty: 0 };
+        if (item.id === 'auto-window-partition') {
+          const totalCm = Math.round(item.lengthCm * item.qty);
+          const dividedLen = Math.round((totalCm / newQty) * 100) / 100;
+          return { ...item, qty: newQty, lengthCm: dividedLen };
+        }
+        return { ...item, qty: newQty };
+      })
+      .filter((item) => item.qty > 0);
+
+  const handleSwapDimensions = () => {
+    if (category === 'custom') {
+      setCustomWidth(customHeight);
+      setCustomHeight(customWidth);
+    } else {
+      setWidth(height);
+      setHeight(width);
+    }
+  };
+
+  const renderPattaCard = () => (
+    <div className="bg-slate-950/70 p-3.5 rounded-xl border border-amber-900/40 space-y-2.5">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Ruler className="h-4 w-4 text-amber-400" />
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-200">
+                PATTA
+              </span>
+              <span className="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-500/60 text-amber-300 font-mono font-bold text-[11px]">
+                (Total CM ÷ 600) × X
+              </span>
+              {pattaEnabled && pattaAmount !== 0 && (
+                <span className="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 font-mono font-bold text-[11px]">
+                  +₹{pattaAmount.toLocaleString('en-IN')}
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] text-slate-400 font-mono block mt-0.5">
+              Qty optional (defaults to 1 if empty)
+            </span>
+          </div>
+        </div>
+        <label className="relative inline-flex items-center cursor-pointer">
+          <input
+            type="checkbox"
+            checked={pattaEnabled}
+            onChange={(e) => setPattaEnabled(e.target.checked)}
+            className="sr-only peer"
+          />
+          <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-500"></div>
+        </label>
+      </div>
+      {pattaEnabled && (
+        <div className="pt-2.5 border-t border-slate-800 space-y-2.5">
+          <div className="grid grid-cols-3 gap-2.5">
+            <div>
+              <label className="block text-[10px] text-slate-400 mb-1">Total CM</label>
+              <NumericInput
+                type="number"
+                min={0}
+                step="1"
+                value={pattaTotalCm || ''}
+                placeholder="0"
+                onChange={(e) => setPattaTotalCm(Math.max(0, parseFloat(e.target.value) || 0))}
+                className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-amber-300 font-mono font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] text-slate-400 mb-1">X (Rate ₹)</label>
+              <NumericInput
+                type="number"
+                step="1"
+                value={pattaX || ''}
+                placeholder="0"
+                onChange={(e) => setPattaX(parseFloat(e.target.value) || 0)}
+                className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-amber-300 font-mono font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] text-slate-400 mb-1">Qty (Optional)</label>
+              <NumericInput
+                type="number"
+                min={1}
+                step="1"
+                value={pattaQty}
+                placeholder="1"
+                onChange={(e) => setPattaQty(e.target.value)}
+                className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200 font-mono font-bold"
+              />
+            </div>
+          </div>
+          <div className="flex items-center justify-between text-[11px] bg-slate-900/70 px-2.5 py-1.5 rounded-lg border border-slate-800">
+            <span className="text-slate-400 font-mono">
+              ({pattaTotalCm || 0} ÷ 600) × ₹{pattaX || 0}
+              {pattaQty.trim() !== '' && Number(pattaQty) > 0
+                ? ` × ${Number(pattaQty)} Qty`
+                : ' × 1'}
+            </span>
+            <span className="font-bold text-amber-400 font-mono">
+              +₹{pattaAmount.toLocaleString('en-IN')}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   // Live Keyboard Shortcuts for Standard Catalog Configurator
   const shortcutHandlersRef = useRef({
     saveItemToQuote,
     handleCopyText,
     handlePanelChange,
+    handleSwapDimensions,
     setWindowVariant,
     setShutterType,
     setPattaKambiEnabled,
@@ -802,6 +1242,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
     saveItemToQuote,
     handleCopyText,
     handlePanelChange,
+    handleSwapDimensions,
     setWindowVariant,
     setShutterType,
     setPattaKambiEnabled,
@@ -848,6 +1289,9 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         e.preventDefault();
         heightInputRef.current?.focus();
         heightInputRef.current?.select();
+      } else if (matchesShortcut(e, b.swapDimensions)) {
+        e.preventDefault();
+        h.handleSwapDimensions();
       } else if (matchesShortcut(e, b.focusQty)) {
         e.preventDefault();
         qtyInputRef.current?.focus();
@@ -953,6 +1397,40 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
               Cancel Editing
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setShowQuickCalculator((prev) => !prev)}
+            className={`text-xs font-semibold px-2.5 py-1 rounded-lg border flex items-center gap-1.5 transition-all ${
+              showQuickCalculator
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                : 'bg-emerald-950/60 text-emerald-300 hover:text-white hover:bg-emerald-900/70 border-emerald-700/50'
+            }`}
+            title="Open Quick Calculator"
+          >
+            <Calculator className="h-3.5 w-3.5" />
+            <span>Calculator</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowNotepad((prev) => !prev);
+              setNotepadMinimized(false);
+            }}
+            className={`text-xs font-semibold px-2.5 py-1 rounded-lg border flex items-center gap-1.5 transition-all ${
+              showNotepad
+                ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
+                : 'bg-amber-950/60 text-amber-300 hover:text-white hover:bg-amber-900/70 border-amber-700/50'
+            }`}
+            title="Open Quick Notepad for rough notes"
+          >
+            <StickyNote className="h-3.5 w-3.5" />
+            <span>Notepad</span>
+            {notepadText.trim().length > 0 && (
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+            )}
+          </button>
 
           <button
             type="button"
@@ -1074,16 +1552,16 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   />
                   {customSuggestOpen && filteredDoorSetSuggestions.length > 0 && (
                     <div className="absolute left-0 right-0 top-full mt-1 z-50 max-h-56 overflow-y-auto rounded-xl bg-slate-950 border border-cyan-500/40 shadow-2xl divide-y divide-slate-800/80">
-                      {filteredDoorSetSuggestions.map((item) => (
+                      {filteredDoorSetSuggestions.map((item, idx) => (
                         <button
-                          key={item.name}
+                          key={`${item.code}-${item.name}-${idx}`}
                           type="button"
                           onMouseDown={(e) => {
                             e.preventDefault();
                             setCustomName(item.name);
                             setCustomWidth(item.width);
                             setCustomHeight(item.height);
-                            setCustomBasePrice(item.basePrice);
+                            setCustomBasePrice((Number(item.basePrice) || 0) + customExtrasAmount);
                             setCustomSuggestOpen(false);
                           }}
                           className="w-full px-3 py-2 text-left hover:bg-cyan-950/60 flex items-center justify-between gap-2 transition-colors"
@@ -1097,7 +1575,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                             </div>
                           </div>
                           <span className="text-xs font-mono font-extrabold text-emerald-400 shrink-0">
-                            ₹{item.basePrice.toLocaleString('en-IN')}
+                            ₹{(Number(item.basePrice) || 0).toLocaleString('en-IN')}
                           </span>
                         </button>
                       ))}
@@ -1105,13 +1583,28 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   )}
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                    Width (cm)
-                  </label>
-                  <input
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[11px] font-semibold text-slate-300">
+                      Width (cm)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomWidth(customHeight);
+                        setCustomHeight(customWidth);
+                      }}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-950/70 hover:bg-cyan-900 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold transition-colors"
+                      title="Swap Width ↔ Height (Alt+X)"
+                    >
+                      <ArrowLeftRight className="h-3 w-3" />
+                      <span>Swap</span>
+                    </button>
+                  </div>
+                  <NumericInput
                     type="number"
                     min={0}
-                    value={customWidth}
+                    placeholder="0"
+                    value={customWidth === 0 ? '' : customWidth}
                     onChange={(e) => setCustomWidth(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-xs font-mono text-white focus:border-cyan-500 focus:outline-none"
                   />
@@ -1120,10 +1613,11 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
                     Height (cm)
                   </label>
-                  <input
+                  <NumericInput
                     type="number"
                     min={0}
-                    value={customHeight}
+                    placeholder="0"
+                    value={customHeight === 0 ? '' : customHeight}
                     onChange={(e) => setCustomHeight(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-xs font-mono text-white focus:border-cyan-500 focus:outline-none"
                   />
@@ -1132,7 +1626,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
                     Qty
                   </label>
-                  <input
+                  <NumericInput
                     type="number"
                     min={1}
                     value={customQty}
@@ -1144,10 +1638,11 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
                     Base Price (₹)
                   </label>
-                  <input
+                  <NumericInput
                     type="number"
                     min={0}
-                    value={customBasePrice}
+                    placeholder="0"
+                    value={customBasePrice === 0 ? '' : customBasePrice}
                     onChange={(e) => setCustomBasePrice(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-xs font-mono text-emerald-300 font-bold focus:border-cyan-500 focus:outline-none"
                   />
@@ -1168,11 +1663,61 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                           quantity: customQty,
                           basePrice: customBasePrice,
                           marginPct: customMarginPct,
+                          accessories: { ...accessories },
+                          extraGrillOptions: { ...extraGrillOptions },
+                          pattaKambiEnabled,
+                          pattaKambiXValue,
+                          pattaKambiAmount: pattaKambiEnabled ? liveCalculation.pattaKambiAmount : 0,
+                          pattaKambiSqft: pattaKambiEnabled ? liveCalculation.pattaKambiSqft : 0,
+                          pattaKambiCost: pattaKambiEnabled ? liveCalculation.pattaKambiCost : undefined,
+                          accessoriesList: [
+                            ...(liveCalculation.accessoriesList || []),
+                            ...(pattaEnabled && pattaAmount > 0
+                              ? [
+                                  {
+                                    id: 'patta',
+                                    name: `Patta (${pattaTotalCm} cm ÷ 600 × ₹${pattaX}${
+                                      pattaQty.trim() !== '' && Number(pattaQty) > 0
+                                        ? ` × ${Number(pattaQty)} Qty`
+                                        : ''
+                                    })`,
+                                    qty:
+                                      pattaQty.trim() !== '' && Number(pattaQty) > 0
+                                        ? Number(pattaQty)
+                                        : 1,
+                                    unitPrice: Math.round(((Number(pattaTotalCm) || 0) / 600) * (Number(pattaX) || 0)),
+                                    total: pattaAmount,
+                                  },
+                                ]
+                              : []),
+                          ],
+                          accessoriesTotal: (liveCalculation.accessoriesTotal || 0) + pattaAmount,
+                          extraGrillBreakdowns: liveCalculation.extraGrillBreakdowns ? [...liveCalculation.extraGrillBreakdowns] : undefined,
+                          extraGrillTotal: liveCalculation.extraGrillTotal || 0,
+                          pattaEnabled,
+                          pattaTotalCm,
+                          pattaX,
+                          pattaQty,
+                          pattaAmount,
                         },
                       ]);
                       setCustomName('');
                       setCustomQty(1);
                       setCustomBasePrice(0);
+                      prevCustomExtrasRef.current = 0;
+                      setPattaKambiEnabled(false);
+                      setPattaEnabled(false);
+                      setPattaTotalCm(0);
+                      setPattaX(0);
+                      setPattaQty('');
+                      setExtraGrillOptions(buildDefaultExtraGrillOptions(rates, false));
+                      setAccessories({
+                        boxPartition: 0,
+                        splitPartition: 0,
+                        louverDesign: 0,
+                        checkDesign: 0,
+                        simpleDesign: 0,
+                      });
                     }}
                     className="w-full py-2.5 px-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white text-xs font-extrabold transition-colors"
                     title="Add to custom products list"
@@ -1181,6 +1726,145 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Window Partition Category inside Custom Mode */}
+              {(() => {
+                const codeMatch = customName.trim().toUpperCase().match(/^(FW|W)(\d+)([A-D]?)\b/);
+                const cSeries: 'W' | 'FW' = codeMatch?.[1] === 'FW' ? 'FW' : 'W';
+                const cPanels = codeMatch ? Math.min(5, Math.max(1, Number(codeMatch[2]) || 2)) : 2;
+                const cVariant = (codeMatch?.[3] || '') as '' | 'A' | 'B' | 'C' | 'D';
+                const activeCode = `${cSeries}${cPanels}${cVariant}`;
+                const cLayout =
+                  cVariant !== ''
+                    ? calculateWindowPartitions(activeCode, customWidth, customHeight)
+                    : null;
+                const AUTO_ID = 'auto-window-partition';
+                return (
+                  <div className="bg-slate-950/60 p-3.5 rounded-xl border border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+                      <span>
+                        {cSeries === 'FW' ? 'French Window Partition Category' : 'Window Partition Category'}
+                      </span>
+                      <span className="text-cyan-300 font-mono font-bold">{activeCode}</span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                      {getWindowVariantOptions(cPanels, cSeries).map((opt) => {
+                        const isAct = cVariant === opt.variant && Boolean(codeMatch);
+                        return (
+                          <button
+                            key={opt.code}
+                            type="button"
+                            onClick={() => {
+                              const isWithout = customName.toLowerCase().includes('without shutter');
+                              const nextTitle = formatStandardCatalogProductTitle({
+                                category: cSeries === 'FW' ? 'french_window' : 'window',
+                                code: opt.code,
+                                panelCount: cPanels,
+                                shutterType: isWithout ? 'without_shutter' : 'with_shutter',
+                              });
+                              setCustomName(nextTitle);
+                              const layout =
+                                opt.variant !== ''
+                                  ? calculateWindowPartitions(opt.code, customWidth, customHeight)
+                                  : null;
+                              setAccessories((prev) => {
+                                const manualOnly = (prev.boxPartitions || []).filter((bp) => bp.id !== AUTO_ID);
+                                const updated =
+                                  layout && layout.boxPartitionLengthCm > 0
+                                    ? [
+                                        {
+                                          id: AUTO_ID,
+                                          lengthCm: layout.boxPartitionLengthCm,
+                                          qty: layout.boxPartitionQty,
+                                        },
+                                        ...manualOnly,
+                                      ]
+                                    : manualOnly;
+                                return {
+                                  ...prev,
+                                  boxPartitions: updated,
+                                  boxPartition: updated.reduce((s, p) => s + p.qty, 0),
+                                };
+                              });
+                            }}
+                            className={`px-2.5 py-2 rounded-lg text-left transition-all border ${
+                              isAct
+                                ? 'bg-cyan-500/20 border-cyan-400 text-white shadow-sm shadow-cyan-500/10'
+                                : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:bg-slate-800 hover:border-slate-700'
+                            }`}
+                          >
+                            <div className={`text-xs font-extrabold font-mono ${isAct ? 'text-cyan-300' : 'text-white'}`}>
+                              {opt.code}
+                            </div>
+                            <div className="text-[10px] text-slate-400 truncate">
+                              {opt.shortLabel}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {cLayout && cLayout.boxPartitionLengthCm > 0 && (
+                      <div className="px-2.5 py-1.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-[10.5px] text-amber-200 font-mono">
+                        Auto Box Partition: <strong>{cLayout.boxPartitionLengthCm} cm × {cLayout.boxPartitionQty} qty</strong>
+                      </div>
+                    )}
+
+                    {/* Shutter Specification (W02 Without Shutter / W02W With Shutter) */}
+                    <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                      <div className="text-[11px] font-medium text-slate-400">Shutter Specification</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {([
+                          { val: 'without_shutter' as const, label: 'W02 (Without Shutter)' },
+                          { val: 'with_shutter' as const, label: 'W02W (With Shutter)' },
+                        ]).map((opt) => {
+                          const isWithoutName = customName.toLowerCase().includes('without shutter');
+                          const isAct =
+                            opt.val === 'without_shutter'
+                              ? isWithoutName || (!customName.toLowerCase().includes('with shutter') && shutterType === 'without_shutter')
+                              : !isWithoutName && (customName.toLowerCase().includes('with shutter') || shutterType === 'with_shutter');
+                          return (
+                            <button
+                              key={opt.val}
+                              type="button"
+                              onClick={() => {
+                                setShutterType(opt.val);
+                                const m = customName.trim().toUpperCase().match(/^(FW|KW|W|VF|V)(\d+)([A-D]?)\b/);
+                                if (m) {
+                                  const prefix = m[1];
+                                  const pCount = Number(m[2]) || 1;
+                                  const code = `${prefix}${m[2]}${m[3] || ''}`;
+                                  const cat: ProductCategory =
+                                    prefix === 'KW'
+                                      ? 'kitchen_window'
+                                      : prefix === 'FW'
+                                        ? 'french_window'
+                                        : prefix === 'V' || prefix === 'VF'
+                                          ? 'ventilator'
+                                          : 'window';
+                                  const nextTitle = formatStandardCatalogProductTitle({
+                                    category: cat,
+                                    code,
+                                    panelCount: pCount,
+                                    shutterType: opt.val,
+                                  });
+                                  setCustomName(nextTitle);
+                                }
+                              }}
+                              className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all ${
+                                isAct
+                                  ? 'bg-cyan-500/15 border-cyan-400 text-cyan-300 shadow-sm shadow-cyan-500/10'
+                                  : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:bg-slate-800 hover:border-slate-700'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Item Price Percentage Increase / Margin (%) for Custom Mode */}
               <div className="bg-slate-950/60 p-3.5 rounded-xl border border-slate-800 space-y-2.5">
@@ -1214,7 +1898,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   ))}
                   <div className="flex items-center gap-1.5 ml-auto">
                     <span className="text-xs text-slate-400">+</span>
-                    <input
+                    <NumericInput
                       type="number"
                       min={0}
                       max={99}
@@ -1226,6 +1910,323 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                     />
                     <span className="text-xs text-slate-400">%</span>
                   </div>
+                </div>
+              </div>
+
+              {/* Custom Mode Full Extras: Patta Kambi, 6 Grill Categories & Accessories Catalog */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {/* Left: Patta Kambi + 1. SQUARE ROD .. 6. SS 304 ROUND PIPE */}
+                <div className="space-y-2.5">
+                  <div className="bg-slate-950/70 p-3.5 rounded-xl border border-cyan-900/40 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Ruler className="h-4 w-4 text-cyan-400" />
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-slate-200">
+                              Patta Kambi (Square Feet)
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-500/60 text-cyan-300 font-mono font-bold text-[11px]">
+                              {pattaKambiSqft(customWidth, customHeight).toFixed(2)} SQ.FT
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-slate-400 font-mono block mt-0.5">
+                            ({customWidth} × {customHeight}) ÷ 929.0304 = {pattaKambiSqft(customWidth, customHeight).toFixed(2)} SQ.FT
+                          </span>
+                        </div>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={pattaKambiEnabled}
+                          onChange={(e) => setPattaKambiEnabled(e.target.checked)}
+                          className="sr-only peer"
+                        />
+                        <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-500"></div>
+                      </label>
+                    </div>
+                    {pattaKambiEnabled && (
+                      <div className="pt-2.5 border-t border-slate-800 grid grid-cols-2 gap-3 items-center">
+                        <div>
+                          <label className="block text-[10px] text-slate-400">xValue Rate (₹ / SQ.FT)</label>
+                          <NumericInput
+                            type="number"
+                            min={0}
+                            step="1"
+                            value={pattaKambiXValue}
+                            onChange={(e) => setPattaKambiXValue(Math.max(0, parseFloat(e.target.value) || 0))}
+                            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-cyan-300 font-mono font-bold"
+                          />
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[10px] text-slate-400">
+                            Calculated Patta Kambi ({liveCalculation.pattaKambiCost?.sqft} SQ.FT × ₹{pattaKambiXValue})
+                          </div>
+                          <div className="text-xs font-bold text-cyan-400 font-mono">
+                            +₹{liveCalculation.pattaKambiCost?.amount}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* PATTA: Amount = (Total CM / 600) × X, Qty Optional */}
+                  {renderPattaCard()}
+
+                  {GRILL_BAR_CATEGORIES.map((cat) => {
+                    const enabledItems = cat.items.filter((item) => extraGrillOptions[item.key]?.enabled);
+                    return (
+                      <div
+                        key={cat.id}
+                        className="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <Shield className="h-4 w-4 text-emerald-400" />
+                            <span className="text-xs font-bold tracking-wide text-slate-200">
+                              {cat.title}
+                            </span>
+                          </div>
+                          {enabledItems.length > 0 && (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                              {enabledItems.length} Selected
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {cat.items.map((item) => {
+                            const isSelected = Boolean(extraGrillOptions[item.key]?.enabled);
+                            return (
+                              <button
+                                key={item.key}
+                                type="button"
+                                onClick={() => {
+                                  setSs304Enabled(false);
+                                  setExtraGrillOptions((prev) => {
+                                    const cur = prev[item.key];
+                                    const willEnable = !cur?.enabled;
+                                    const masterRate = rates?.[item.priceMasterKey] ?? item.defaultRate;
+                                    return {
+                                      ...prev,
+                                      [item.key]: {
+                                        ...cur,
+                                        enabled: willEnable,
+                                        rate: !cur?.rate || cur.rate === 0 ? masterRate : cur.rate,
+                                      },
+                                    };
+                                  });
+                                }}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all flex items-center gap-1.5 ${
+                                  isSelected
+                                    ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300 shadow-sm shadow-emerald-500/10'
+                                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500 hover:text-white'
+                                }`}
+                              >
+                                <span>{isSelected ? '✓' : '+'}</span>
+                                <span>{item.sizeLabel}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {enabledItems.length > 0 && (
+                          <div className="pt-2.5 border-t border-slate-800 space-y-2">
+                            {enabledItems.map((item) => {
+                              const sel = extraGrillOptions[item.key];
+                              const calcItem = liveCalculation.extraGrillBreakdowns?.find((g) => g.key === item.key);
+                              return (
+                                <div
+                                  key={item.key}
+                                  className="grid grid-cols-2 gap-3 items-center bg-slate-900/70 p-2.5 rounded-lg border border-slate-800"
+                                >
+                                  <div>
+                                    <label className="block text-[10px] font-semibold text-slate-300 mb-1">
+                                      {item.label} — Y-Rate (₹ / Unit)
+                                    </label>
+                                    <NumericInput
+                                      type="number"
+                                      value={sel.rate}
+                                      onChange={(e) =>
+                                        setExtraGrillOptions((prev) => ({
+                                          ...prev,
+                                          [item.key]: { ...prev[item.key], rate: Number(e.target.value) },
+                                        }))
+                                      }
+                                      className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-emerald-300 font-mono"
+                                    />
+                                  </div>
+                                  <div className="text-right">
+                                    <div className="text-[10px] text-slate-400">Calculated {item.label}</div>
+                                    <div className="text-xs font-bold text-emerald-400 font-mono">
+                                      ₹{(calcItem?.total ?? 0).toLocaleString('en-IN')}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Right: Accessories Catalog */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-slate-300">Accessories Catalog</span>
+                      {liveCalculation.accessoriesTotal > 0 && (
+                        <span className="text-[10px] font-mono font-bold text-cyan-300 px-1.5 py-0.5 rounded bg-cyan-950 border border-cyan-800">
+                          Total: ₹{liveCalculation.accessoriesTotal.toLocaleString('en-IN')}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsPriceEditLocked(!isPriceEditLocked)}
+                      className={`px-2 py-0.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition-all ${
+                        isPriceEditLocked
+                          ? 'bg-slate-900 text-slate-400 border-slate-700 hover:text-slate-200'
+                          : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                      }`}
+                    >
+                      {isPriceEditLocked ? (
+                        <>
+                          <Lock className="h-3 w-3 text-slate-400" />
+                          <span>Edit Rates</span>
+                        </>
+                      ) : (
+                        <>
+                          <Unlock className="h-3 w-3 text-amber-400" />
+                          <span>Lock Rates</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {(
+                    [
+                      { id: 'boxPartition', label: 'Box Partition', listKey: 'boxPartitions', qtyKey: 'boxPartition', rateKey: 'boxPartitionRatePerCm' },
+                      { id: 'splitPartition', label: 'Split Partition', listKey: 'splitPartitions', qtyKey: 'splitPartition', rateKey: 'splitPartitionRatePerCm' },
+                      { id: 'louverDesign', label: 'Louver Design', listKey: 'louverDesigns', qtyKey: 'louverDesign', rateKey: 'louverDesignRatePerCm' },
+                      { id: 'checkDesign', label: 'Check Design', listKey: 'checkDesigns', qtyKey: 'checkDesign', rateKey: 'checkDesignRatePerCm' },
+                      { id: 'simpleDesign', label: 'Simple Design', listKey: 'simpleDesigns', qtyKey: 'simpleDesign', rateKey: 'simpleDesignRatePerCm' },
+                    ] as const
+                  ).map((cfg) => {
+                    const entries = (accessories[cfg.listKey] as import('../types/quotation').BoxPartitionItem[] | undefined) || [];
+                    const ratePerCm =
+                      (accessories.customRates?.[cfg.rateKey] as number | undefined) ??
+                      accessories.customRates?.boxPartitionRatePerCm ??
+                      12;
+                    const updateEntries = (updated: import('../types/quotation').BoxPartitionItem[]) => {
+                      const totalQty = updated.reduce((s, p) => s + p.qty, 0);
+                      setAccessories((prev) => ({
+                        ...prev,
+                        [cfg.listKey]: updated,
+                        [cfg.qtyKey]: totalQty,
+                      }));
+                    };
+                    return (
+                      <div
+                        key={cfg.id}
+                        className="bg-slate-950/80 p-3 rounded-xl border border-indigo-900/40 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-cyan-300">{cfg.label}</span>
+                            <div className="flex items-center gap-1 text-[10px] text-slate-400 font-mono bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800">
+                              <span>₹</span>
+                              <NumericInput
+                                type="number"
+                                min={1}
+                                disabled={isPriceEditLocked}
+                                value={ratePerCm}
+                                onChange={(e) => handleAccessoryRateChange(cfg.rateKey, Number(e.target.value))}
+                                className={`w-10 border rounded px-1 text-center font-mono font-bold text-xs focus:outline-none ${
+                                  isPriceEditLocked
+                                    ? 'bg-slate-950/60 border-slate-800 text-slate-400 cursor-not-allowed'
+                                    : 'bg-slate-950 border-cyan-500 text-cyan-300'
+                                }`}
+                              />
+                              <span>/cm</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const defaultLen = entries.length === 0 ? 80 : 50;
+                              updateEntries([
+                                ...entries,
+                                { id: `${cfg.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, lengthCm: defaultLen, qty: 1 },
+                              ]);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 border border-cyan-500/40 text-[11px] font-bold flex items-center gap-1"
+                          >
+                            <Plus className="h-3 w-3" />
+                            <span>Add</span>
+                          </button>
+                        </div>
+                        {entries.length > 0 && (
+                          <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
+                            {entries.map((bp) => {
+                              const unitPrice = bp.lengthCm * ratePerCm;
+                              const itemTotal = unitPrice * bp.qty;
+                              return (
+                                <div
+                                  key={bp.id}
+                                  className="flex items-center justify-between gap-2 bg-slate-900/70 px-2.5 py-1.5 rounded-lg border border-slate-800 text-xs"
+                                >
+                                  <div className="flex items-center gap-1.5">
+                                    <NumericInput
+                                      type="number"
+                                      min={1}
+                                      value={bp.lengthCm}
+                                      onChange={(e) =>
+                                        updateEntries(
+                                          entries.map((item) =>
+                                            item.id === bp.id ? { ...item, lengthCm: Math.max(1, Number(e.target.value) || 1) } : item
+                                          )
+                                        )
+                                      }
+                                      className="w-14 rounded bg-slate-950 border border-slate-700 px-1.5 py-0.5 text-center font-mono text-white"
+                                    />
+                                    <span className="text-[10px] text-slate-400">cm</span>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono font-bold text-emerald-400">₹{itemTotal}</span>
+                                    <div className="flex items-center gap-1 bg-slate-950 px-1 py-0.5 rounded border border-slate-800">
+                                      <button
+                                        type="button"
+                                        onClick={() => updateEntries(adjustAccessoryQty(entries, bp.id, -1))}
+                                        className="h-4 w-4 rounded bg-slate-800 text-slate-300 flex items-center justify-center font-bold"
+                                      >
+                                        -
+                                      </button>
+                                      <span className="w-4 text-center font-mono text-cyan-400">{bp.qty}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => updateEntries(adjustAccessoryQty(entries, bp.id, 1))}
+                                        className="h-4 w-4 rounded bg-slate-800 text-slate-300 flex items-center justify-center font-bold"
+                                      >
+                                        +
+                                      </button>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateEntries(entries.filter((item) => item.id !== bp.id))}
+                                      className="text-slate-500 hover:text-rose-400"
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1316,8 +2317,45 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                         quantity: customQty,
                         basePrice: customBasePrice,
                         marginPct: customMarginPct,
+                        accessories: { ...accessories },
+                        extraGrillOptions: { ...extraGrillOptions },
+                        pattaKambiEnabled,
+                        pattaKambiXValue,
+                        pattaKambiAmount: pattaKambiEnabled ? liveCalculation.pattaKambiAmount : 0,
+                        pattaKambiSqft: pattaKambiEnabled ? liveCalculation.pattaKambiSqft : 0,
+                        pattaKambiCost: pattaKambiEnabled ? liveCalculation.pattaKambiCost : undefined,
+                        accessoriesList: [
+                          ...(liveCalculation.accessoriesList || []),
+                          ...(pattaEnabled && pattaAmount > 0
+                            ? [
+                                {
+                                  id: 'patta',
+                                  name: `Patta (${pattaTotalCm} cm ÷ 600 × ₹${pattaX}${
+                                    pattaQty.trim() !== '' && Number(pattaQty) > 0
+                                      ? ` × ${Number(pattaQty)} Qty`
+                                      : ''
+                                  })`,
+                                  qty:
+                                    pattaQty.trim() !== '' && Number(pattaQty) > 0
+                                      ? Number(pattaQty)
+                                      : 1,
+                                  unitPrice: Math.round(((Number(pattaTotalCm) || 0) / 600) * (Number(pattaX) || 0)),
+                                  total: pattaAmount,
+                                },
+                              ]
+                            : []),
+                        ],
+                        accessoriesTotal: (liveCalculation.accessoriesTotal || 0) + pattaAmount,
+                        extraGrillBreakdowns: liveCalculation.extraGrillBreakdowns ? [...liveCalculation.extraGrillBreakdowns] : undefined,
+                        extraGrillTotal: liveCalculation.extraGrillTotal || 0,
+                        pattaEnabled,
+                        pattaTotalCm,
+                        pattaX,
+                        pattaQty,
+                        pattaAmount,
                       });
                     }
+                    prevCustomExtrasRef.current = 0;
                     itemsToSend.forEach((ci) => {
                       const base = Math.max(0, ci.basePrice);
                       const unit = computeCustomFinalUnitPrice(base, ci.marginPct);
@@ -1329,16 +2367,18 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                         panelCount: 1,
                         width: ci.width,
                         height: ci.height,
-                        shutterType: 'without_shutter',
+                        shutterType: ci.name.toLowerCase().includes('without shutter')
+                          ? 'without_shutter'
+                          : 'with_shutter',
                         ss304Enabled: false,
                         ss304Rate: 0,
-                        extraGrillOptions: buildDefaultExtraGrillOptions(undefined, true),
+                        extraGrillOptions: ci.extraGrillOptions || buildDefaultExtraGrillOptions(rates, false),
                         fertechPoliEnabled: false,
                         fertechPoliRate: 0,
                         fertechPoliShutters: 0,
-                        pattaKambiEnabled: false,
-                        pattaKambiXValue: 0,
-                        accessories: {
+                        pattaKambiEnabled: Boolean(ci.pattaKambiEnabled),
+                        pattaKambiXValue: ci.pattaKambiXValue || 0,
+                        accessories: ci.accessories || {
                           boxPartition: 0,
                           splitPartition: 0,
                           louverDesign: 0,
@@ -1360,16 +2400,21 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                           extraWidthCost: 0,
                           extraHeightCost: 0,
                           ss304Cost: 0,
-                          extraGrillCost: 0,
+                          extraGrillCost: ci.extraGrillTotal || 0,
+                          extraGrillTotal: ci.extraGrillTotal || 0,
+                          extraGrillBreakdowns: ci.extraGrillBreakdowns,
                           fertechPoliCost: 0,
-                          pattaKambiSqFt: 0,
-                          pattaKambiCost: 0,
+                          pattaKambiEnabled: Boolean(ci.pattaKambiEnabled),
+                          pattaKambiAmount: ci.pattaKambiAmount || 0,
+                          pattaKambiSqFt: ci.pattaKambiSqft || 0,
+                          pattaKambiCost: ci.pattaKambiCost,
                           boxPartitionCost: 0,
                           splitPartitionCost: 0,
                           louverDesignCost: 0,
                           checkDesignCost: 0,
                           simpleDesignCost: 0,
-                          accessoriesTotal: 0,
+                          accessoriesList: ci.accessoriesList || [],
+                          accessoriesTotal: ci.accessoriesTotal || 0,
                           subtotalUnitPrice: base,
                           priceIncreasePct: ci.marginPct,
                           priceIncreasePercentage: ci.marginPct,
@@ -1385,6 +2430,19 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                     setCustomName('');
                     setCustomQty(1);
                     setCustomBasePrice(0);
+                    setPattaKambiEnabled(false);
+                    setPattaEnabled(false);
+                    setPattaTotalCm(0);
+                    setPattaX(0);
+                    setPattaQty('');
+                    setExtraGrillOptions(buildDefaultExtraGrillOptions(rates, false));
+                    setAccessories({
+                      boxPartition: 0,
+                      splitPartition: 0,
+                      louverDesign: 0,
+                      checkDesign: 0,
+                      simpleDesign: 0,
+                    });
                   }}
                   className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-40 text-white text-xs font-extrabold shadow-lg shadow-indigo-500/25 transition-all"
                 >
@@ -1658,7 +2716,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   <div className="mt-3 pt-3 border-t border-slate-800 grid grid-cols-2 gap-3 items-center">
                     <div>
                       <label className="block text-[10px] text-slate-400">xValue Rate (₹ / SQ.FT)</label>
-                      <input
+                      <NumericInput
                         type="number"
                         min={0}
                         step="1"
@@ -1678,6 +2736,9 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* PATTA: Amount = (Total CM / 600) × X, Qty Optional */}
+              {renderPattaCard()}
 
               {/* Categorized Grill Bars (All use same formula: (Width × Rungs) ÷ 600 × Rate) */}
               <div className="space-y-2.5">
@@ -1752,7 +2813,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                                   <label className="block text-[10px] font-semibold text-slate-300 mb-1">
                                     {item.label} — Y-Rate (₹ / Unit)
                                   </label>
-                                  <input
+                                  <NumericInput
                                     type="number"
                                     value={sel.rate}
                                     onChange={(e) =>
@@ -1807,7 +2868,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                     <div className="mt-3 pt-3 border-t border-slate-800 grid grid-cols-2 gap-3 items-center">
                       <div>
                         <label className="block text-[10px] text-slate-400">Y-Rate (₹ / Unit)</label>
-                        <input
+                        <NumericInput
                           type="number"
                           value={ss304Rate}
                           onChange={(e) => setSs304Rate(Number(e.target.value))}
@@ -1852,7 +2913,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                       <div className="mt-3 pt-3 border-t border-slate-800 grid grid-cols-2 gap-3 items-center">
                         <div>
                           <label className="block text-[10px] text-slate-400">Y-Rate (₹ / Unit)</label>
-                          <input
+                          <NumericInput
                             type="number"
                             value={sel.rate}
                             onChange={(e) =>
@@ -1880,8 +2941,22 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
             {/* Middle Column: Dimensions & Quick Presets */}
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1.5 flex items-center justify-between">
-                  <span>Target Dimensions (cm)</span>
+                <label className="block text-xs font-medium text-slate-400 mb-1.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span>Target Dimensions (cm)</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWidth(height);
+                        setHeight(width);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-950/70 hover:bg-cyan-900 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold transition-colors"
+                      title="Swap Width ↔ Height (Alt+X)"
+                    >
+                      <ArrowLeftRight className="h-3 w-3" />
+                      <span>Swap (Alt+X)</span>
+                    </button>
+                  </div>
                   <span className="text-xs text-cyan-400 font-mono font-semibold bg-cyan-950/70 px-2 py-0.5 rounded border border-cyan-800">
                     Auto Baseline: {liveCalculation.matchedBaseSize.width} × {liveCalculation.matchedBaseSize.height} cm
                   </span>
@@ -2060,7 +3135,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                     <Sliders className="h-4 w-4 text-cyan-400" />
                     <div>
                       <span className="text-xs font-semibold text-slate-200 block">
-                        Fertech Poli Profile (2.5" × 0.75")
+                        Custom Polipipe (2.5" × 0.75")
                       </span>
                       <span className="text-[10px] text-slate-400">
                         Auto-calculates shutter running length & adds to costing
@@ -2122,7 +3197,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                       <div className="grid grid-cols-2 gap-3 items-center">
                         <div>
                           <label className="block text-[10px] text-slate-400">Shutter Count</label>
-                          <input
+                          <NumericInput
                             type="number"
                             min={1}
                             max={10}
@@ -2133,7 +3208,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                         </div>
                         <div>
                           <label className="block text-[10px] text-slate-400">Rate (₹ per 600 cm)</label>
-                          <input
+                          <NumericInput
                             type="number"
                             min={1}
                             value={fertechPoliRate}
@@ -2251,7 +3326,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                                       <div key={sec.id} className="flex items-center gap-2 text-[10px]">
                                         <span className="w-24 text-slate-400 truncate">{sec.name}:</span>
                                         <div className="flex items-center gap-1">
-                                          <input
+                                          <NumericInput
                                             type="number"
                                             step="0.1"
                                             value={sec.rawHeightCm}
@@ -2421,7 +3496,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   />
                   <div className="flex items-center gap-1 shrink-0">
                     <span className="text-[11px] font-mono text-slate-400">+</span>
-                    <input
+                    <NumericInput
                       type="number"
                       min={0}
                       max={99.99}
@@ -2594,7 +3669,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
 
                     {liveCalculation.fertechPoliEnabled && (
                       <div className="bg-slate-950/60 p-2 rounded-lg border border-cyan-500/40">
-                        <span className="text-[9px] text-slate-400 block font-semibold">Fertech Poli ({liveCalculation.fertechPoliShutters} Shutter)</span>
+                        <span className="text-[9px] text-slate-400 block font-semibold">Custom Polipipe ({liveCalculation.fertechPoliShutters} Shutter)</span>
                         <span className="font-bold text-cyan-300 font-mono">
                           +₹{liveCalculation.fertechPoliTotal?.toLocaleString('en-IN') || 0}
                         </span>
@@ -2735,7 +3810,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                           <span className="text-xs font-bold text-cyan-300">Box Partition</span>
                           <div className="flex items-center gap-1 text-[10px] text-slate-400 font-mono bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800">
                             <span>₹</span>
-                            <input
+                            <NumericInput
                               type="number"
                               min={1}
                               disabled={isPriceEditLocked}
@@ -2855,7 +3930,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                                   </span>
                                   <div className="flex items-center gap-1.5">
                                     <span className="text-[11px] text-slate-300 font-medium">Length:</span>
-                                    <input
+                                    <NumericInput
                                       type="number"
                                       min={10}
                                       max={400}
@@ -2895,11 +3970,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        const updated = (accessories.boxPartitions || [])
-                                          .map((item) =>
-                                            item.id === bp.id ? { ...item, qty: item.qty - 1 } : item
-                                          )
-                                          .filter((item) => item.qty > 0);
+                                        const updated = adjustAccessoryQty(accessories.boxPartitions || [], bp.id, -1);
                                         const totalQty = updated.reduce((s, p) => s + p.qty, 0);
                                         setAccessories((prev) => ({
                                           ...prev,
@@ -2917,9 +3988,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        const updated = (accessories.boxPartitions || []).map((item) =>
-                                          item.id === bp.id ? { ...item, qty: item.qty + 1 } : item
-                                        );
+                                        const updated = adjustAccessoryQty(accessories.boxPartitions || [], bp.id, 1);
                                         const totalQty = updated.reduce((s, p) => s + p.qty, 0);
                                         setAccessories((prev) => ({
                                           ...prev,
@@ -3017,7 +4086,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                               <span className="text-xs font-bold text-cyan-300">{cfg.label}</span>
                               <div className="flex items-center gap-1 text-[10px] text-slate-400 font-mono bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800">
                                 <span>₹</span>
-                                <input
+                                <NumericInput
                                   type="number"
                                   min={1}
                                   disabled={isPriceEditLocked}
@@ -3154,7 +4223,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                                         <span className="text-[11px] text-slate-300 font-medium">
                                           Length:
                                         </span>
-                                        <input
+                                        <NumericInput
                                           type="number"
                                           min={10}
                                           max={400}
@@ -3184,17 +4253,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                                       <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
                                         <button
                                           type="button"
-                                          onClick={() =>
-                                            updateEntries(
-                                              entries
-                                                .map((item) =>
-                                                  item.id === bp.id
-                                                    ? { ...item, qty: item.qty - 1 }
-                                                    : item
-                                                )
-                                                .filter((item) => item.qty > 0)
-                                            )
-                                          }
+                                          onClick={() => updateEntries(adjustAccessoryQty(entries, bp.id, -1))}
                                           className="h-5 w-5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700 flex items-center justify-center font-bold text-xs"
                                         >
                                           -
@@ -3204,15 +4263,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                                         </span>
                                         <button
                                           type="button"
-                                          onClick={() =>
-                                            updateEntries(
-                                              entries.map((item) =>
-                                                item.id === bp.id
-                                                  ? { ...item, qty: item.qty + 1 }
-                                                  : item
-                                              )
-                                            )
-                                          }
+                                          onClick={() => updateEntries(adjustAccessoryQty(entries, bp.id, 1))}
                                           className="h-5 w-5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700 flex items-center justify-center font-bold text-xs"
                                         >
                                           +
@@ -3250,7 +4301,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   Line Item Quantity
                 </label>
                 <div className="flex items-center gap-3">
-                  <input
+                  <NumericInput
                     ref={qtyInputRef}
                     type="number"
                     min={1}
@@ -3270,6 +4321,228 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
       )}
 
       {/* Keyboard Shortcut Settings Modal */}
+      <QuickCalculator
+        isOpen={showQuickCalculator}
+        onClose={() => setShowQuickCalculator(false)}
+        onSendToNotepad={(line) => {
+          setNotepadText((prev) => (prev.trim() ? `${prev}\n${line}` : line));
+          setShowNotepad(true);
+          setNotepadMinimized(false);
+        }}
+      />
+
+      {showNotepad && (
+        <div className="fixed bottom-4 right-4 z-50 w-[340px] sm:w-[400px] rounded-2xl bg-slate-950 border border-amber-500/40 shadow-2xl shadow-black/60 overflow-hidden">
+          <div className="px-3.5 py-2.5 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between">
+            <div className="flex items-center gap-2 text-amber-300 font-bold text-xs">
+              <StickyNote className="h-4 w-4 text-amber-400" />
+              <span>Quick Notepad</span>
+              <span className="text-[10px] font-normal text-slate-400">
+                (Auto-saved)
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!notepadText) return;
+                  navigator.clipboard?.writeText(notepadText);
+                  setNotepadCopied(true);
+                  setTimeout(() => setNotepadCopied(false), 1500);
+                }}
+                disabled={!notepadText}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-cyan-300 disabled:opacity-40 transition-colors"
+                title="Copy notes"
+              >
+                {notepadCopied ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (notepadText && window.confirm('Clear all notes?')) {
+                    setNotepadText('');
+                  }
+                }}
+                disabled={!notepadText}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-rose-400 disabled:opacity-40 transition-colors"
+                title="Clear notes"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setNotepadMinimized((prev) => !prev)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
+                title={notepadMinimized ? 'Expand Notepad' : 'Minimize Notepad'}
+              >
+                {notepadMinimized ? (
+                  <Maximize2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Minimize2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNotepad(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
+                title="Close Notepad"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          {!notepadMinimized && (
+            <div className="p-3 space-y-2.5">
+              {/* Action bar: Save, + New, Saved (count) */}
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!notepadText.trim()}
+                    onClick={() => {
+                      const trimmed = notepadText.trim();
+                      if (!trimmed) return;
+                      const firstLine =
+                        trimmed.split('\n').find((l) => l.trim())?.trim().slice(0, 40) || 'Untitled Note';
+                      const now = new Date().toLocaleString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+                      if (activeNoteId) {
+                        setSavedNotes((prev) =>
+                          prev.map((n) =>
+                            n.id === activeNoteId
+                              ? { ...n, title: firstLine, content: notepadText, updatedAt: now }
+                              : n
+                          )
+                        );
+                      } else {
+                        const newId = `note-${Date.now()}`;
+                        setSavedNotes((prev) => [
+                          { id: newId, title: firstLine, content: notepadText, updatedAt: now },
+                          ...prev,
+                        ]);
+                        setActiveNoteId(newId);
+                      }
+                      setNotepadSavedFlash(true);
+                      setTimeout(() => setNotepadSavedFlash(false), 1500);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold disabled:opacity-40 transition-colors"
+                    title="Save note to Saved Notes list"
+                  >
+                    {notepadSavedFlash ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-400" />
+                        <span>Saved!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="h-3 w-3" />
+                        <span>{activeNoteId ? 'Update' : 'Save'}</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotepadText('');
+                      setActiveNoteId(null);
+                      setShowSavedNotesList(false);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-semibold transition-colors"
+                    title="Start a new blank note"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>New</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSavedNotesList((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                    showSavedNotesList
+                      ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                  }`}
+                  title="View saved notes"
+                >
+                  <Bookmark className="h-3 w-3" />
+                  <span>Saved ({savedNotes.length})</span>
+                </button>
+              </div>
+
+              {showSavedNotesList ? (
+                <div className="max-h-60 overflow-y-auto space-y-1.5 pr-0.5">
+                  {savedNotes.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-slate-500">
+                      No saved notes yet. Write something and click <span className="text-emerald-400 font-semibold">Save</span>.
+                    </div>
+                  ) : (
+                    savedNotes.map((note) => (
+                      <div
+                        key={note.id}
+                        className={`flex items-start justify-between gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                          activeNoteId === note.id
+                            ? 'bg-amber-500/10 border-amber-500/50'
+                            : 'bg-slate-900/80 border-slate-800 hover:border-slate-600'
+                        }`}
+                        onClick={() => {
+                          setNotepadText(note.content);
+                          setActiveNoteId(note.id);
+                          setShowSavedNotesList(false);
+                        }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-100 truncate">
+                            {note.title}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate mt-0.5 font-mono">
+                            {note.content.replace(/\n+/g, ' · ')}
+                          </div>
+                          <div className="text-[9px] text-slate-500 mt-1">{note.updatedAt}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSavedNotes((prev) => prev.filter((n) => n.id !== note.id));
+                            if (activeNoteId === note.id) setActiveNoteId(null);
+                          }}
+                          className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition-colors shrink-0"
+                          title="Delete saved note"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <>
+                  <textarea
+                    value={notepadText}
+                    onChange={(e) => setNotepadText(e.target.value)}
+                    rows={9}
+                    placeholder="Write measurements, client notes, or rough calculations here..."
+                    className="w-full rounded-xl bg-slate-900/90 border border-slate-700/80 focus:border-amber-500/70 focus:outline-none p-3 text-xs text-slate-100 placeholder:text-slate-500 resize-y font-mono leading-relaxed"
+                  />
+                  <div className="flex items-center justify-between text-[10px] text-slate-500 px-1">
+                    <span>{notepadText.length} chars</span>
+                    <span>{notepadText ? `${notepadText.split('\n').length} lines` : 'Empty'}</span>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {showShortcutsModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
           <div className="bg-slate-950 border border-slate-700 rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">

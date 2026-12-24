@@ -19,6 +19,8 @@ import {
   ClipboardList,
   Landmark,
   Banknote,
+  Truck,
+  Users,
 } from 'lucide-react';
 import { getActiveFirmSettings, getActiveUser, type ErpFirm, type ErpPurchaseExpense, type ErpSaleSubEntry, type ErpState } from '../lib/erpStore';
 import type { SavedEstimationRecord, SavedSaleOrderRecord, SavedCustomProduct } from '../types/priceMaster';
@@ -124,7 +126,7 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
   });
   const [toDate, setToDate] = useState<string>(() => toIso(new Date()));
   const [categoryFilter, setCategoryFilter] = useState<
-    'ALL' | 'sales' | 'purchases' | 'stock' | 'finance'
+    'ALL' | 'sales' | 'purchases' | 'stock' | 'finance' | 'parties'
   >('ALL');
   const activeUser = getActiveUser(erpState);
   const isOwner = activeUser.role === 'Owner';
@@ -424,7 +426,7 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
     id: ErpReportType;
     title: string;
     subtitle: string;
-    group: 'sales' | 'purchases' | 'stock' | 'finance';
+    group: 'sales' | 'purchases' | 'stock' | 'finance' | 'parties';
     icon: React.ComponentType<{ className?: string }>;
     iconCls: string;
     adminOnly?: boolean;
@@ -469,6 +471,14 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
       group: 'sales',
       icon: ClipboardList,
       iconCls: 'bg-sky-50 text-sky-600',
+    },
+    {
+      id: 'delivery_report',
+      title: 'Smart Delivery Report',
+      subtitle: 'Due dates, alerts, locations & delivery status',
+      group: 'sales',
+      icon: Truck,
+      iconCls: 'bg-indigo-50 text-indigo-600',
     },
     {
       id: 'purchase_report',
@@ -539,6 +549,38 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
       group: 'finance',
       icon: ArrowLeftRight,
       iconCls: 'bg-teal-50 text-teal-600',
+    },
+    {
+      id: 'party_statement',
+      title: 'Party Statement',
+      subtitle: 'Customer, dealer & supplier transaction ledger',
+      group: 'parties',
+      icon: Users,
+      iconCls: 'bg-violet-50 text-violet-600',
+    },
+    {
+      id: 'dealer_statement',
+      title: 'Dealer Statement',
+      subtitle: 'Dealer & wholesale Sale Order running ledger',
+      group: 'parties',
+      icon: FileText,
+      iconCls: 'bg-blue-50 text-blue-600',
+    },
+    {
+      id: 'dealer_outstanding',
+      title: 'Dealer Outstanding',
+      subtitle: 'Pending receivable balance across dealers',
+      group: 'parties',
+      icon: Wallet,
+      iconCls: 'bg-amber-50 text-amber-600',
+    },
+    {
+      id: 'dealer_transactions',
+      title: 'Dealer Transaction History',
+      subtitle: 'All dealer & wholesale Sale Orders log',
+      group: 'parties',
+      icon: ArrowLeftRight,
+      iconCls: 'bg-indigo-50 text-indigo-600',
     },
   ];
 
@@ -694,6 +736,35 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
           amount: Number(e.grandTotal) || 0,
           balanceOrStatus: `Qty: ${e.totalQty}`,
         }));
+    } else if (repId === 'delivery_report') {
+      let trackingMap: Record<string, { delivered?: boolean; actualDeliveryDate?: string }> = {};
+      try {
+        const raw = localStorage.getItem('nsdw_smart_delivery_tracking_v1');
+        if (raw) trackingMap = JSON.parse(raw);
+      } catch {
+        trackingMap = {};
+      }
+      const todayIso = new Date().toISOString().slice(0, 10);
+      rows = firmSaleOrders
+        .filter((o) => inRange(o.orderDate))
+        .map((o) => {
+          const tr = trackingMap[o.id];
+          const isDel = Boolean(tr?.delivered);
+          const isOverdue = !isDel && Boolean(o.dueDate) && o.dueDate < todayIso;
+          return {
+            id: o.id,
+            date: o.orderDate,
+            type: o.dueDate ? `Due: ${o.dueDate}` : 'Delivery',
+            refCode: o.orderNo,
+            partyItem: `${o.client}${o.location ? ` • ${o.location}` : ''}`,
+            amount: Number(o.grandTotal) || 0,
+            balanceOrStatus: isDel
+              ? `Delivered (${tr?.actualDeliveryDate || 'Done'})`
+              : isOverdue
+                ? 'Overdue'
+                : 'Pending',
+          };
+        });
     } else if (repId === 'purchase_report') {
       rows = firmPurchases
         .filter((p) => inRange(p.date) && p.type === 'purchase')
@@ -852,6 +923,97 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
           balanceOrStatus: salesTotal - expTotal >= 0 ? 'PROFIT' : 'LOSS',
         },
       ];
+    } else if (
+      repId === 'party_statement' ||
+      repId === 'dealer_statement' ||
+      repId === 'dealer_outstanding' ||
+      repId === 'dealer_transactions'
+    ) {
+      const firmParties = (erpState.parties || []).filter(
+        (p) => !p.firmId || p.firmId === erpState.activeFirmId
+      );
+      const dealerNames = new Set(
+        firmParties
+          .filter((p) => p.type === 'dealer' || p.type === 'wholesale')
+          .map((p) => p.name.trim().toLowerCase())
+      );
+
+      if (repId === 'dealer_outstanding') {
+        const dealerMap = new Map<
+          string,
+          { name: string; type: string; billed: number; paid: number; due: number }
+        >();
+        for (const p of firmParties) {
+          if (p.type === 'dealer' || p.type === 'wholesale') {
+            dealerMap.set(p.name.trim().toLowerCase(), {
+              name: p.name,
+              type: p.type,
+              billed: 0,
+              paid: 0,
+              due: Number(p.openingBalance) || 0,
+            });
+          }
+        }
+        for (const o of firmSaleOrders) {
+          if (!inRange(o.orderDate)) continue;
+          const key = (o.client || '').trim().toLowerCase();
+          const cur = dealerMap.get(key);
+          if (cur) {
+            cur.billed += Number(o.grandTotal) || 0;
+            cur.paid += Number(o.advancePaid) || 0;
+            cur.due += Math.max(0, Number(o.balanceDue) || 0);
+          }
+        }
+        rows = Array.from(dealerMap.values()).map((d, idx) => ({
+          id: `do-${idx}-${d.name}`,
+          date: dateRange.to || toIso(new Date()),
+          type: d.type.toUpperCase(),
+          refCode: `Billed ₹${fmtINR(d.billed)}`,
+          partyItem: d.name,
+          amount: d.billed,
+          balanceOrStatus: `Due: ₹${fmtINR(d.due)}`,
+        }));
+      } else {
+        const soRows: UnifiedReportRow[] = firmSaleOrders
+          .filter((o) => {
+            if (!inRange(o.orderDate)) return false;
+            if (repId === 'party_statement') return true;
+            return dealerNames.has((o.client || '').trim().toLowerCase());
+          })
+          .map((o) => ({
+            id: `ps-so-${o.id}`,
+            date: o.orderDate || o.createdAt.slice(0, 10),
+            type: 'Sale Order',
+            refCode: o.orderNo,
+            partyItem: o.client || 'Walk-in Client',
+            amount: Number(o.grandTotal) || 0,
+            balanceOrStatus:
+              Number(o.balanceDue) > 0 ? `Due: ₹${fmtINR(o.balanceDue)}` : 'Paid',
+          }));
+        if (repId === 'party_statement') {
+          const purRows: UnifiedReportRow[] = firmPurchases
+            .filter((p) => inRange(p.date))
+            .map((p) => {
+              const rawName = (p.partyName || p.category || '').trim();
+              const cleanName = /^Order Base Cost\s*[—–-]/i.test(rawName)
+                ? rawName.replace(/^Order Base Cost\s*[—–-]\s*/i, '').trim() || 'Walk-in Client'
+                : rawName;
+              return {
+                id: `ps-pur-${p.id}`,
+                date: p.date,
+                type: p.type === 'purchase' ? 'Purchase' : 'Expense',
+                refCode: p.billNo || 'EXP',
+                partyItem: cleanName,
+                amount: Number(p.totalAmount) || 0,
+                balanceOrStatus:
+                  Number(p.balanceDue) > 0 ? `Payable: ₹${fmtINR(p.balanceDue)}` : 'Paid',
+              };
+            });
+          rows = [...soRows, ...purRows];
+        } else {
+          rows = soRows;
+        }
+      }
     } else if (repId === 'bank_report') {
       const firmBanks = (erpState.bankAccounts || []).filter((b) => b.firmId === erpState.activeFirmId);
       const defaultBank = firmBanks.find((b) => b.isDefault) || firmBanks[0] || null;
@@ -1926,6 +2088,7 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
                   { group: 'purchases', heading: 'Purchase & Expense' },
                   { group: 'stock', heading: 'Item / Stock & Damage' },
                   { group: 'finance', heading: 'Finance & Ledger' },
+                  { group: 'parties', heading: 'Parties & Dealers' },
                 ] as const
               ).map(({ group, heading }) => {
                 const items = visibleCards.filter((c) => c.group === group);
@@ -2448,6 +2611,34 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
               const netProfit = grossProfit - totalExpenses;
               const netMarginPct = totalIncome > 0 ? (netProfit / totalIncome) * 100 : 0;
               const isLoss = netProfit < 0;
+              const partyTypeByName = new Map<string, string>();
+              for (const p of erpState.parties || []) {
+                if (!p.firmId || p.firmId === erpState.activeFirmId) {
+                  partyTypeByName.set((p.name || '').trim().toLowerCase(), p.type);
+                }
+              }
+              const renderPartyTypeBadge = (rawName: string) => {
+                const clean = (rawName || '')
+                  .replace(/^Order Base Cost\s*[—–-]\s*/i, '')
+                  .trim()
+                  .toLowerCase();
+                const pType = partyTypeByName.get(clean);
+                if (pType === 'dealer') {
+                  return (
+                    <span className="ml-2 px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-extrabold uppercase">
+                      Dealer
+                    </span>
+                  );
+                }
+                if (pType === 'wholesale') {
+                  return (
+                    <span className="ml-2 px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-extrabold uppercase">
+                      Wholesaler
+                    </span>
+                  );
+                }
+                return null;
+              };
 
               return (
                 <div className="p-5">
@@ -2500,6 +2691,7 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
                               <tr key={inc.id} className="hover:bg-slate-50/70">
                                 <td className="px-4 py-2 text-slate-800">
                                   <span className="font-semibold">{inc.refCode}</span> · {inc.partyItem}
+                                  {renderPartyTypeBadge(inc.partyItem)}
                                   <span className="text-[10px] text-slate-400 ml-2 font-mono">({inc.date})</span>
                                 </td>
                                 <td className="px-4 py-2 text-right font-mono font-bold text-slate-900">
@@ -2531,6 +2723,7 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({
                               <tr key={pur.id} className="hover:bg-slate-50/70">
                                 <td className="px-4 py-2 text-slate-800">
                                   <span className="font-semibold">{formatPnlExpenseLabel(pur)}</span>
+                                  {renderPartyTypeBadge(pur.partyItem)}
                                   <span className="text-[10px] text-slate-400 ml-2 font-mono">
                                     ({pur.date})
                                   </span>

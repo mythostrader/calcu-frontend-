@@ -53,6 +53,7 @@ import {
 } from '../lib/quotationPdfExport';
 import {
   ERP_UPDATE_EVENT,
+  canUserAccessRecord,
   getActiveFirmSettings,
   getActiveUser,
   loadErpState,
@@ -65,6 +66,7 @@ import type {
 import type { ProductCategory, QuotationLineItem, QuotationMeta, ShutterType } from '../types/quotation';
 import { calculateItemPrice, formatStandardCatalogProductTitle, generateWindowName } from '../lib/calculator';
 import { W02W_CATALOG, DOOR_FRAME_BASE_CATALOG } from '../data/pricing';
+import { NumericInput } from './NumericInput';
 
 export interface Nmf01RowAccessory {
   id: string;
@@ -305,7 +307,7 @@ export function quotationItemToNmf01Row(item: QuotationLineItem): Nmf01Row {
     const fTotal = item.breakdown.fertechPoliTotal || 0;
     accList.push({
       id: 'fertech_poli',
-      name: `Fertech Poli (${item.breakdown.fertechPoliShutters || 1} Shutter)`,
+      name: `Custom Polipipe (${item.breakdown.fertechPoliShutters || 1} Shutter)`,
       qty: 1,
       unitPrice: fTotal,
       total: fTotal,
@@ -777,9 +779,11 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
   const clientChoiceRef = useRef<HTMLDivElement | null>(null);
   const [grillOrientation, setGrillOrientation] = useState<'horizontally' | 'vertically'>('horizontally');
   const [clientChoiceError, setClientChoiceError] = useState<boolean>(false);
+  const [clientSuggestOpen, setClientSuggestOpen] = useState<boolean>(false);
 
   const descText = draft.description || '';
-  const hasGrillChoice = descText.includes('The grill fabrication project uses ');
+  const hasNoneChoice = descText.includes('Client Choice: None of the above.');
+  const hasGrillChoice = descText.includes('The grill fabrication project uses ') || hasNoneChoice;
   const hasSquareGrill =
     descText.includes('Square Rod installed') ||
     descText.includes('Square Pipe installed') ||
@@ -1891,17 +1895,96 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
               />
             </div>
 
-            <div>
+            <div className="relative">
               <label className="block text-xs font-bold text-[#172b4d] mb-1.5">
                 Client Name *
               </label>
               <input
                 type="text"
                 value={draft.client}
-                onChange={(e) => updateField('client', e.target.value)}
-                placeholder="Enter client name"
+                onFocus={() => setClientSuggestOpen(true)}
+                onBlur={() => window.setTimeout(() => setClientSuggestOpen(false), 180)}
+                onChange={(e) => {
+                  updateField('client', e.target.value);
+                  setClientSuggestOpen(true);
+                }}
+                placeholder={(() => {
+                  if (onCustomSaveEstimation) return 'Enter client name';
+                  const u = getActiveUser(loadErpState());
+                  return u.role === 'Admin' || u.role === 'Owner'
+                    ? 'Enter client or choose saved dealer...'
+                    : 'Enter client name';
+                })()}
                 className="w-full px-3 py-2.5 rounded-md border border-[#ccd1d9] text-sm bg-white text-[#172b4d] placeholder-slate-400 focus:outline-none focus:border-[#1685ed] focus:ring-1 focus:ring-[#1685ed]"
               />
+              {!onCustomSaveEstimation && clientSuggestOpen && (() => {
+                const st = loadErpState();
+                const activeErpUser = getActiveUser(st);
+                const isAdminOrOwner =
+                  activeErpUser.role === 'Admin' || activeErpUser.role === 'Owner';
+                const firmParties = (st.parties || []).filter((p) => {
+                  if (p.firmId && p.firmId !== st.activeFirmId) return false;
+                  if (!isAdminOrOwner) {
+                    if (p.type === 'dealer' || p.type === 'wholesale') return false;
+                    return canUserAccessRecord(activeErpUser, p.owner_id);
+                  }
+                  return true;
+                });
+                const q = (draft.client || '').trim().toLowerCase();
+                const sorted = [...firmParties].sort((a, b) => {
+                  const rank = (t: string) => (t === 'dealer' ? 0 : t === 'wholesale' ? 1 : t === 'customer' ? 2 : 3);
+                  return rank(a.type) - rank(b.type);
+                });
+                const matches = q
+                  ? sorted.filter(
+                      (p) =>
+                        p.name.toLowerCase().includes(q) ||
+                        (p.phone || '').toLowerCase().includes(q) ||
+                        p.type.toLowerCase().includes(q)
+                    )
+                  : sorted;
+                if (matches.length === 0) return null;
+                return (
+                  <div className="absolute left-0 right-0 top-full mt-1 z-50 max-h-56 overflow-y-auto rounded-xl bg-white border border-[#1685ed]/40 shadow-xl divide-y divide-slate-100">
+                    {matches.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          const digits = (p.phone || '').replace(/\D/g, '').slice(-10);
+                          onChangeDraft((prev) => ({
+                            ...prev,
+                            client: p.name,
+                            phone: digits ? `+91 ${digits}` : prev.phone,
+                            location: p.address || prev.location,
+                          }));
+                          setClientSuggestOpen(false);
+                        }}
+                        className="w-full px-3 py-2 text-left hover:bg-blue-50 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 truncate">{p.name}</div>
+                          <div className="text-[10px] font-mono text-slate-500 truncate">
+                            {p.phone || 'No phone'}{p.address ? ` · ${p.address}` : ''}
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase shrink-0 ${
+                            p.type === 'dealer'
+                              ? 'bg-indigo-50 text-indigo-700'
+                              : p.type === 'wholesale'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-blue-50 text-blue-700'
+                          }`}
+                        >
+                          {p.type}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
 
             <div>
@@ -2219,7 +2302,7 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
                         </div>
                       </td>
                       <td className="border border-slate-200 px-2 py-1.5">
-                        <input
+                        <NumericInput
                           type="number"
                           min={0}
                           step="any"
@@ -2231,7 +2314,7 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
                         />
                       </td>
                       <td className="border border-slate-200 px-2 py-1.5">
-                        <input
+                        <NumericInput
                           type="number"
                           min={0}
                           step="any"
@@ -2243,7 +2326,7 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
                         />
                       </td>
                       <td className="border border-slate-200 px-2 py-1.5">
-                        <input
+                        <NumericInput
                           type="number"
                           min={0}
                           step={1}
@@ -2255,7 +2338,7 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
                         />
                       </td>
                       <td className="border border-slate-200 px-2 py-1.5">
-                        <input
+                        <NumericInput
                           type="number"
                           min={0}
                           step="any"
@@ -2545,27 +2628,87 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
 
               {isEditingTerms ? (
                 <div className="space-y-2">
-                  {termsList.map((term, i) => (
+                  {termsList.map((term, i) => {
+                    const isFrameSpecTerm =
+                      /frame specification/i.test(term) || /\d+"\s*[×x]\s*[\d½.]+"\s*sections/i.test(term);
+                    const frameSectionPills = [
+                      '3" × 2½"',
+                      '4" × 2½"',
+                      '4" × 3"',
+                      '5" × 3"',
+                      '6" × 3"',
+                      '6" × 4"',
+                      '7" × 3"',
+                      '7" × 4"',
+                      '8" × 3"',
+                      '8" × 4"',
+                      '9" × 3"',
+                      '9" × 4"',
+                      '10" × 4"',
+                    ];
+                    return (
                     <div key={i} className="flex items-start gap-1.5">
                       <span className="text-xs font-mono font-bold text-slate-500 pt-2 w-5 shrink-0">
                         {i + 1}.
                       </span>
-                      <textarea
-                        rows={3}
-                        value={term}
-                        onChange={(e) => {
-                          const next = [...termsList];
-                          next[i] = e.target.value;
-                          updateField('termsItems', next);
-                          const updatedPresets = {
-                            ...termsPresets,
-                            [draft.termsTitle]: next,
-                          };
-                          setTermsPresets(updatedPresets);
-                          saveCustomTermsPresets(updatedPresets);
-                        }}
-                        className="flex-1 px-2.5 py-1.5 rounded-md border border-slate-200 focus:border-[#1685ed] text-xs text-slate-800 bg-slate-50/50 focus:bg-white leading-relaxed focus:outline-none resize-y"
-                      />
+                      <div className="flex-1 space-y-1.5">
+                        <textarea
+                          rows={3}
+                          value={term}
+                          onChange={(e) => {
+                            const next = [...termsList];
+                            next[i] = e.target.value;
+                            updateField('termsItems', next);
+                            const updatedPresets = {
+                              ...termsPresets,
+                              [draft.termsTitle]: next,
+                            };
+                            setTermsPresets(updatedPresets);
+                            saveCustomTermsPresets(updatedPresets);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 focus:border-[#1685ed] text-xs text-slate-800 bg-slate-50/50 focus:bg-white leading-relaxed focus:outline-none resize-y"
+                        />
+                        {isFrameSpecTerm && (
+                          <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                              Choose Frame Section Size:
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {frameSectionPills.map((sec) => {
+                                const isActive = term.includes(sec);
+                                return (
+                                  <button
+                                    key={sec}
+                                    type="button"
+                                    onClick={() => {
+                                      const sectionRegex = /\d+"\s*[×x]\s*[\d½.]+"/i;
+                                      const updatedTerm = sectionRegex.test(term)
+                                        ? term.replace(sectionRegex, sec)
+                                        : `${term.trim()} (${sec})`;
+                                      const next = [...termsList];
+                                      next[i] = updatedTerm;
+                                      updateField('termsItems', next);
+                                      const updatedPresets = {
+                                        ...termsPresets,
+                                        [draft.termsTitle]: next,
+                                      };
+                                      setTermsPresets(updatedPresets);
+                                      saveCustomTermsPresets(updatedPresets);
+                                    }}
+                                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border transition-colors ${
+                                      isActive
+                                        ? 'bg-[#1685ed] text-white border-[#1685ed] shadow-xs'
+                                        : 'bg-white text-slate-700 border-slate-200 hover:border-[#1685ed] hover:text-[#1685ed]'
+                                    }`}
+                                  >
+                                    {sec}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() => {
@@ -2584,7 +2727,8 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                  ))}
+                    );
+                  })}
                   <button
                     type="button"
                     onClick={() => updateField('termsItems', [...termsList, ''])}
@@ -2684,8 +2828,9 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
                     { group: '5. SS 304 SQUARE PIPE', material: 'SS 304 Square Pipe', opts: ['16 MM', '20 MM'] },
                     { group: '6. SS 304 ROUND PIPE', material: 'SS 304 Round Pipe', opts: ['16 MM', '20 MM'] },
                     { group: '7. PATTA KAMBI', material: 'Patta Kambi', opts: ['Flat Bar'] },
+                    { group: '8. NONE OF ABOVE', material: 'None', opts: ['None of the above'] },
                     ...(hasSquareGrill
-                      ? [{ group: '8. CUTTING TYPES', material: 'Cutting Type', opts: ['Square Cutting', 'Diamond Cutting'], isCutting: true }]
+                      ? [{ group: '9. CUTTING TYPES', material: 'Cutting Type', opts: ['Square Cutting', 'Diamond Cutting'], isCutting: true }]
                       : []),
                   ].map((section) => (
                     <div key={section.group} className="space-y-1">
@@ -2693,13 +2838,16 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
                       <div className="flex flex-wrap gap-1">
                         {section.opts.map((opt) => {
                           const isPattaKambi = section.material === 'Patta Kambi';
-                          const sentencePrefix = section.isCutting
-                            ? `Cutting Type: ${opt}.`
-                            : isPattaKambi
-                            ? 'The grill fabrication project uses Flat Bar Patta installed vertically and Kambi installed horizontally.'
-                            : `The grill fabrication project uses ${opt} ${section.material} installed `;
+                          const isNoneOpt = section.material === 'None';
+                          const sentencePrefix = isNoneOpt
+                            ? 'Client Choice: None of the above.'
+                            : section.isCutting
+                              ? `Cutting Type: ${opt}.`
+                              : isPattaKambi
+                                ? 'The grill fabrication project uses Flat Bar Patta installed vertically and Kambi installed horizontally.'
+                                : `The grill fabrication project uses ${opt} ${section.material} installed `;
                           const fullSentence =
-                            section.isCutting || isPattaKambi
+                            isNoneOpt || section.isCutting || isPattaKambi
                               ? sentencePrefix
                               : `${sentencePrefix}${grillOrientation}.`;
                           const lines = (draft.description || '')
@@ -2712,9 +2860,26 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
                               key={`${section.group}-${opt}`}
                               type="button"
                               onClick={() => {
-                                let nextLines = isSelected
-                                  ? lines.filter((l) => !l.startsWith(sentencePrefix))
-                                  : [...lines, fullSentence];
+                                let nextLines: string[];
+                                if (isNoneOpt) {
+                                  nextLines = isSelected
+                                    ? lines.filter((l) => l !== 'Client Choice: None of the above.')
+                                    : [
+                                        ...lines.filter(
+                                          (l) =>
+                                            !l.startsWith('The grill fabrication project uses ') &&
+                                            !l.startsWith('Cutting Type:')
+                                        ),
+                                        fullSentence,
+                                      ];
+                                } else {
+                                  nextLines = isSelected
+                                    ? lines.filter((l) => !l.startsWith(sentencePrefix))
+                                    : [
+                                        ...lines.filter((l) => l !== 'Client Choice: None of the above.'),
+                                        fullSentence,
+                                      ];
+                                }
                                 const nextHasSquare = nextLines.some(
                                   (l) =>
                                     l.includes('Square Rod installed') ||
@@ -2825,7 +2990,7 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
 
                 <div className="flex items-center justify-end gap-3">
                   <label className="text-xs font-bold text-[#172b4d] m-0">Discount (%)</label>
-                  <input
+                  <NumericInput
                     type="number"
                     min={0}
                     max={100}
@@ -2845,7 +3010,7 @@ export const Nmf01EstimationTab: React.FC<Nmf01EstimationTabProps> = ({
 
                 <div className="flex items-center justify-end gap-3">
                   <label className="text-xs font-bold text-[#172b4d] m-0">Discount (₹)</label>
-                  <input
+                  <NumericInput
                     type="number"
                     min={0}
                     step="any"

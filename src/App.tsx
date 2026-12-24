@@ -67,6 +67,9 @@ const CrmModule = lazy(() =>
 const LeadDistributionModule = lazy(() =>
   import('./components/LeadDistributionModule').then((m) => ({ default: m.LeadDistributionModule }))
 );
+const SmartDeliveryModule = lazy(() =>
+  import('./components/SmartDeliveryModule').then((m) => ({ default: m.SmartDeliveryModule }))
+);
 const StationeryStoreModule = lazy(() =>
   import('./components/StationeryStoreModule').then((m) => ({ default: m.StationeryStoreModule }))
 );
@@ -83,6 +86,7 @@ import {
   logoutErpSession,
   syncSaleOrdersToPurchaseBills,
 } from './lib/erpStore';
+import { runSmartOverdueScheduler } from './lib/smartOverdueEngine';
 import type { ErpState } from './lib/erpStore';
 import {
   SHORTCUTS_EVENT,
@@ -198,7 +202,7 @@ function MainCalculatorApp() {
   const [editingItem, setEditingItem] = useState<QuotationLineItem | null>(null);
   const [showClientDetails, setShowClientDetails] = useState<boolean>(false);
   const [showStPlModal, setShowStPlModal] = useState<boolean>(false);
-  const [activeMode, setActiveMode] = useState<'erp_dashboard' | 'erp_settings' | 'crm' | 'lead_distribution' | 'stationery_store' | 'standard' | 'custom' | 'saved' | 'estimation' | 'saved_estimations' | 'sale_order' | 'saved_sale_orders' | 'tax_invoice'>('erp_dashboard');
+  const [activeMode, setActiveMode] = useState<'erp_dashboard' | 'erp_settings' | 'crm' | 'lead_distribution' | 'smart_delivery' | 'stationery_store' | 'standard' | 'custom' | 'saved' | 'estimation' | 'saved_estimations' | 'sale_order' | 'saved_sale_orders' | 'tax_invoice'>('erp_dashboard');
   const [erpState, setErpState] = useState<ErpState>(() => loadErpState());
   const [erpSettingsSection, setErpSettingsSection] = useState<string>('application');
   const [erpDashSection, setErpDashSection] = useState<ErpSidebarSection>('home');
@@ -237,6 +241,15 @@ function MainCalculatorApp() {
       window.removeEventListener(ERP_UPDATE_EVENT, syncErp);
       window.removeEventListener('storage', syncErp);
     };
+  }, []);
+
+  // Automatic 12-hour CRM Overdue Alert Background Scheduler (runs even when CRM is closed)
+  useEffect(() => {
+    runSmartOverdueScheduler(new Date());
+    const timer = window.setInterval(() => {
+      runSmartOverdueScheduler(new Date());
+    }, 60 * 1000);
+    return () => window.clearInterval(timer);
   }, []);
 
   // Automatically connect every converted Sale Order's Base Price as a Paid Purchase Bill
@@ -797,6 +810,10 @@ function MainCalculatorApp() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }
             }}
+            onOpenSmartDelivery={() => {
+              setActiveMode('smart_delivery');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onOpenStationeryStore={() => {
               setActiveMode('stationery_store');
               window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -835,6 +852,22 @@ function MainCalculatorApp() {
           <LeadDistributionModule
             users={erpState.users}
             onErpStateUpdated={setErpState}
+            onClose={() => {
+              setErpDashSection('home');
+              setActiveMode('erp_dashboard');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </div>
+      ) : activeMode === 'smart_delivery' ? (
+        <div className="no-print">
+          <SmartDeliveryModule
+            onOpenSaleOrder={(order) => {
+              setSaleOrderDraft(savedSaleOrderToDraft(order));
+              setActiveSaleOrderId(order.id);
+              setActiveMode('sale_order');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onClose={() => {
               setErpDashSection('home');
               setActiveMode('erp_dashboard');
@@ -898,6 +931,10 @@ function MainCalculatorApp() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }
             }}
+            onOpenSmartDelivery={() => {
+              setActiveMode('smart_delivery');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onOpenStationeryStore={() => {
               setActiveMode('stationery_store');
               window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -936,6 +973,22 @@ function MainCalculatorApp() {
           <LeadDistributionModule
             users={erpState.users}
             onErpStateUpdated={setErpState}
+            onClose={() => {
+              setErpDashSection('home');
+              setActiveMode('erp_dashboard');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </div>
+      ) : activeMode === 'smart_delivery' ? (
+        <div className="no-print">
+          <SmartDeliveryModule
+            onOpenSaleOrder={(order) => {
+              setSaleOrderDraft(savedSaleOrderToDraft(order));
+              setActiveSaleOrderId(order.id);
+              setActiveMode('sale_order');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onClose={() => {
               setErpDashSection('home');
               setActiveMode('erp_dashboard');

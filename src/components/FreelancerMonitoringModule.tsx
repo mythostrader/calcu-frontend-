@@ -75,6 +75,7 @@ import {
 } from '../lib/erpStore';
 import { CrmModule } from './CrmModule';
 import nationalLogoUrl from '../assets/national-logo.png';
+import { NumericInput } from './NumericInput';
 
 interface FreelancerMonitoringModuleProps {
   mode: 'admin' | 'portal';
@@ -3187,7 +3188,7 @@ export const FreelancerMonitoringModule: React.FC<FreelancerMonitoringModuleProp
                           />
                         </td>
                         <td className="px-2.5 py-1.5 text-center w-16">
-                          <input
+                          <NumericInput
                             type="number"
                             min={1}
                             value={it.qty}
@@ -3203,7 +3204,7 @@ export const FreelancerMonitoringModule: React.FC<FreelancerMonitoringModuleProp
                           />
                         </td>
                         <td className="px-2.5 py-1.5 text-right w-28">
-                          <input
+                          <NumericInput
                             type="number"
                             step="any"
                             value={it.basePrice || ''}
@@ -3219,7 +3220,7 @@ export const FreelancerMonitoringModule: React.FC<FreelancerMonitoringModuleProp
                           />
                         </td>
                         <td className="px-2.5 py-1.5 text-right w-28">
-                          <input
+                          <NumericInput
                             type="number"
                             step="any"
                             value={it.sellPrice || ''}
@@ -3344,7 +3345,7 @@ export const FreelancerMonitoringModule: React.FC<FreelancerMonitoringModuleProp
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-slate-600 mb-1">Amount (₹) *</label>
-                  <input
+                  <NumericInput
                     required
                     type="number"
                     min="0.01"

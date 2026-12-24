@@ -106,7 +106,7 @@ export const PrintableQuotation: React.FC<PrintableQuotationProps> = ({
                   <div className="font-bold text-slate-900">{item.title}</div>
                   <div className="text-[10px] text-slate-600">
                     {item.shutterType === 'with_shutter' ? 'W02W With Shutter' : 'W02 Without Shutter'}
-                    {item.fertechPoliEnabled ? ` • Fertech Poli (${item.fertechPoliShutters || 1} Shutter)` : ''}
+                    {item.fertechPoliEnabled ? ` • Custom Polipipe (${item.fertechPoliShutters || 1} Shutter)` : ''}
                     {item.ss304Enabled ? ' • SS304 Square Tube Included' : ''}
                     {item.breakdown?.extraGrillBreakdowns?.map((g) => ` • ${g.label} Included`).join('')}
                     {item.breakdown?.pattaKambiEnabled && item.breakdown?.pattaKambiCost ? ` • Patta Kambi (${item.breakdown.pattaKambiCost.sqft} SQ.FT @ ₹${item.breakdown.pattaKambiCost.xValue})` : ''}

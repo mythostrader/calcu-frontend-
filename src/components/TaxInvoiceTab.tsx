@@ -37,14 +37,14 @@ import {
   saveEstimationThemePreferences,
 } from '../lib/estimationThemes';
 import type { EstimationThemePreferences } from '../lib/estimationThemes';
+import { NumericInput } from './NumericInput';
 
-export const DEFAULT_TAX_INVOICE_TERMS = `Material Specification: All fabrication work will be carried out using 16 Gauge (120 GSM) Tata GI Sheets.
-Advance Payment: A 60% advance payment of the total order value is required upon order confirmation, with the balance payable before dispatch.
-Frame Specification: Standard window frames will be fabricated using 4" × 2½" sections unless otherwise specified.
-Glass Beading: 10 mm L-shaped Tata GI (16 Gauge) glass beading will be used for secure and neat glass fitting.
-Hinges: All hinges will be premium quality stainless steel, properly welded at both top and bottom for maximum durability.
-Modifications & Extra Scope: Any additional work, modifications, or deviations from the agreed scope will be charged additionally upon client approval.
-Validity: This quotation is valid for a period of 7 days from the date of issue.`;
+export const DEFAULT_TAX_INVOICE_TERMS = `Warranty Coverage: Covers manufacturing and welding defects under normal residential and commercial use.
+Warranty Exclusions: Does not cover physical damage, misuse, improper handling, third-party incorrect installation, corrosion caused by harsh chemicals, lack of maintenance, fire, flood, natural disasters, or normal wear and tear.
+Warranty Claim: The original Sales Invoice must be presented to claim warranty.
+Warranty Service: Eligible products will be repaired or replaced after inspection, at the company's discretion.
+Warranty Validity: Warranty is valid only if the product is installed and used according to the recommended guidelines.
+Note: Warranty covers the product only. Installation, transportation, and any other incidental charges are not covered under the warranty.`;
 
 export interface TaxInvoiceDraft {
   invoiceNo: string;
@@ -168,7 +168,7 @@ export const createDefaultTaxInvoiceDraft = (
   invoiceDate: new Date().toISOString().slice(0, 10),
   paymentType: 'Cash',
   receivedAmount: 0,
-  termsTitle: 'T01 - Terms & Conditions',
+  termsTitle: 'Warranty Terms & Conditions',
   termsDescription: DEFAULT_TAX_INVOICE_TERMS,
   discountPct: 0,
   discountAmt: 0,
@@ -213,12 +213,12 @@ export const saleOrderToTaxInvoiceDraft = (
     invoiceDate: new Date().toISOString().slice(0, 10),
     paymentType: order.paymentType || 'Cash',
     receivedAmount: Number(order.advancePaid) || 0,
-    termsTitle: order.termsTitle || 'T01 - Terms & Conditions',
-    termsDescription: order.termsDescription?.trim() || DEFAULT_TAX_INVOICE_TERMS,
+    termsTitle: 'Warranty Terms & Conditions',
+    termsDescription: DEFAULT_TAX_INVOICE_TERMS,
     discountPct: Number(order.discountPct) || 0,
     discountAmt: Number(order.discountAmt) || 0,
     roundOff: order.roundOff ?? true,
-    description: order.description || '',
+    description: '',
     imageDataUrl: order.imageDataUrl,
     imageName: order.imageName,
     documentName: order.documentName,
@@ -693,7 +693,7 @@ export const PrintableTaxInvoice: React.FC<PrintableTaxInvoiceProps> = ({
           </div>
 
           <div className="font-bold text-xs" style={{ color: pdfTheme.primary }}>
-            {draft.termsTitle || 'T01 - Terms & Conditions'}
+            {draft.termsTitle || 'Warranty Terms & Conditions'}
           </div>
           {(() => {
             const rawLines = (draft.termsDescription || DEFAULT_TAX_INVOICE_TERMS)
@@ -914,6 +914,19 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
       window.removeEventListener('storage', syncTheme);
     };
   }, []);
+
+  // Auto-sync Credit / Cash toggle: full amount paid -> Cash; not fully paid -> Credit
+  useEffect(() => {
+    const received = Number(draft.receivedAmount) || 0;
+    const isFullPaid = totals.grandTotal > 0 && received >= totals.grandTotal;
+    const targetMode: 'Cash' | 'Credit' = isFullPaid ? 'Cash' : 'Credit';
+    if (draft.saleMode !== targetMode) {
+      onChangeDraft((prev) => ({
+        ...prev,
+        saleMode: targetMode,
+      }));
+    }
+  }, [totals.grandTotal, draft.receivedAmount, draft.saleMode, onChangeDraft]);
 
   const handleUpdateThemePrefs = (next: EstimationThemePreferences) => {
     setThemePrefs(next);
@@ -1299,7 +1312,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                         />
                       </td>
                       <td className="px-2 py-1.5 border-r border-slate-200">
-                        <input
+                        <NumericInput
                           type="number"
                           min={0}
                           step="any"
@@ -1327,7 +1340,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                         />
                       </td>
                       <td className="px-2 py-1.5 border-r border-slate-200">
-                        <input
+                        <NumericInput
                           type="number"
                           min={0}
                           step="any"
@@ -1355,7 +1368,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                         />
                       </td>
                       <td className="px-2 py-1.5 border-r border-slate-200">
-                        <input
+                        <NumericInput
                           type="number"
                           min={0}
                           step="any"
@@ -1386,7 +1399,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                         </select>
                       </td>
                       <td className="px-2 py-1.5 border-r border-slate-200">
-                        <input
+                        <NumericInput
                           type="number"
                           min={0}
                           step="any"
@@ -1404,7 +1417,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                         />
                       </td>
                       <td className="px-1.5 py-1.5 border-r border-slate-200">
-                        <input
+                        <NumericInput
                           type="number"
                           min={0}
                           max={100}
@@ -1423,7 +1436,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                         />
                       </td>
                       <td className="px-1.5 py-1.5 border-r border-slate-200">
-                        <input
+                        <NumericInput
                           type="number"
                           min={0}
                           step="any"
@@ -1501,9 +1514,9 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
 
         {/* Lower Section: Terms & Conditions | Attachments | Totals & Payment */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Left: Terms & Conditions */}
+          {/* Left: Warranty Terms & Conditions */}
           <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200 p-4 space-y-2.5 shadow-xs">
-            <div className="text-sm font-extrabold text-slate-700">Terms &amp; Conditions</div>
+            <div className="text-sm font-extrabold text-slate-700">Warranty Terms &amp; Conditions</div>
             <div>
               <label className="block text-[10px] font-bold text-slate-500 mb-1">Title</label>
               <select
@@ -1511,9 +1524,11 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                 onChange={(e) => updateField('termsTitle', e.target.value)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
               >
-                <option value="T01 - Terms & Conditions">T01 - Terms &amp; Conditions</option>
+                <option value="Warranty Terms & Conditions">Warranty Terms &amp; Conditions</option>
+                <option value="Warranty Information">Warranty Information</option>
                 <option value="Sale Invoice">Sale Invoice</option>
                 <option value="Tax Invoice">Tax Invoice</option>
+                <option value="T01 - Terms & Conditions">T01 - Terms &amp; Conditions</option>
               </select>
             </div>
             <textarea
@@ -1600,7 +1615,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                 <span className="text-xs font-semibold text-slate-600">Discount</span>
                 <div className="flex items-center gap-1.5">
                   <div className="relative w-20">
-                    <input
+                    <NumericInput
                       type="number"
                       min={0}
                       max={100}
@@ -1621,7 +1636,7 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                   </div>
                   <span className="text-slate-400">-</span>
                   <div className="relative w-24">
-                    <input
+                    <NumericInput
                       type="number"
                       min={0}
                       step="any"
@@ -1678,24 +1693,37 @@ export const TaxInvoiceTab: React.FC<TaxInvoiceTabProps> = ({
                     checked={totals.grandTotal > 0 && totals.receivedAmount >= totals.grandTotal}
                     onChange={(e) => {
                       if (e.target.checked) {
-                        updateField('receivedAmount', totals.grandTotal);
+                        onChangeDraft((prev) => ({
+                          ...prev,
+                          receivedAmount: totals.grandTotal,
+                          saleMode: totals.grandTotal > 0 ? 'Cash' : 'Credit',
+                        }));
                       } else {
-                        updateField('receivedAmount', 0);
+                        onChangeDraft((prev) => ({
+                          ...prev,
+                          receivedAmount: 0,
+                          saleMode: 'Credit',
+                        }));
                       }
                     }}
                     className="h-4 w-4 accent-emerald-600 rounded cursor-pointer"
                   />
                   <span>Received / Paid</span>
                 </label>
-                <input
+                <NumericInput
                   type="number"
                   min={0}
                   step="any"
                   value={draft.receivedAmount || ''}
                   placeholder="0"
-                  onChange={(e) =>
-                    updateField('receivedAmount', Math.max(0, parseFloat(e.target.value) || 0))
-                  }
+                  onChange={(e) => {
+                    const nextVal = Math.max(0, parseFloat(e.target.value) || 0);
+                    onChangeDraft((prev) => ({
+                      ...prev,
+                      receivedAmount: nextVal,
+                      saleMode: totals.grandTotal > 0 && nextVal >= totals.grandTotal ? 'Cash' : 'Credit',
+                    }));
+                  }}
                   className="w-36 px-2.5 py-1.5 rounded-lg border border-slate-300 text-right font-mono text-xs font-bold text-emerald-700 focus:outline-none focus:border-emerald-500"
                 />
               </div>

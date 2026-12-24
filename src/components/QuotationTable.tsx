@@ -80,7 +80,7 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
     lines.push(`Quantity: ${item.quantity} | Unit Price: ₹${item.unitPrice.toLocaleString('en-IN')}`);
     lines.push(`Total: ₹${item.totalPrice.toLocaleString('en-IN')}`);
     if (item.breakdown.fertechPoliEnabled && item.breakdown.fertechPoliTotal) {
-      lines.push(`• Fertech Poli Profile: ${item.breakdown.fertechPoliShutters} Shutter(s), ${item.breakdown.fertechPoliRunningLength?.toFixed(1)} cm (+₹${item.breakdown.fertechPoliTotal.toLocaleString('en-IN')})`);
+      lines.push(`• Custom Polipipe: ${item.breakdown.fertechPoliShutters} Shutter(s), ${item.breakdown.fertechPoliRunningLength?.toFixed(1)} cm (+₹${item.breakdown.fertechPoliTotal.toLocaleString('en-IN')})`);
     }
     if (item.breakdown.ss304Enabled) {
       lines.push(`• SS304 Square Tube (+₹${item.breakdown.ss304Total.toLocaleString('en-IN')})`);
@@ -111,7 +111,7 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
       lines.push(`   Size: ${item.width} × ${item.height} cm | Qty: ${item.quantity}`);
       lines.push(`   Unit: ₹${item.unitPrice.toLocaleString('en-IN')} | Total: ₹${item.totalPrice.toLocaleString('en-IN')}`);
       if (item.breakdown.fertechPoliEnabled && item.breakdown.fertechPoliTotal) {
-        lines.push(`   • Fertech Poli: ₹${item.breakdown.fertechPoliTotal.toLocaleString('en-IN')}`);
+        lines.push(`   • Custom Polipipe: ₹${item.breakdown.fertechPoliTotal.toLocaleString('en-IN')}`);
       }
       lines.push(``);
     });
@@ -329,7 +329,7 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
                   </div>
                   {breakdown.fertechPoliEnabled && (
                     <div className="flex justify-between text-cyan-300">
-                      <span>Fertech Poli ({breakdown.fertechPoliShutters} Shutter):</span>
+                      <span>Custom Polipipe ({breakdown.fertechPoliShutters} Shutter):</span>
                       <span>+₹{breakdown.fertechPoliTotal} ({breakdown.fertechPoliRunningLength} cm)</span>
                     </div>
                   )}
@@ -412,7 +412,7 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
                         )}
                         {item.fertechPoliEnabled && (
                           <span className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-900/50 text-cyan-200 border border-cyan-700">
-                            Fertech Poli ({item.fertechPoliShutters || 1}S)
+                            Custom Polipipe ({item.fertechPoliShutters || 1}S)
                           </span>
                         )}
                         {item.breakdown?.pattaKambiEnabled && item.breakdown?.pattaKambiCost && (

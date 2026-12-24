@@ -75,6 +75,8 @@ import {
 	Mic, Volume2, ExternalLink, Download,
 	Briefcase, Building, Zap, DollarSign, Command, Sparkles
 } from "lucide-react";
+import { SmartOverdueMonitor } from "../components/SmartOverdueMonitor";
+import { runSmartOverdueScheduler } from "../lib/smartOverdueEngine";
 
 //#region src/components/DealsHub.jsx
 // var import_lucide_react
@@ -3010,11 +3012,15 @@ function TasksHub({
 															color: "#475569",
 															whiteSpace: "nowrap"
 														},
-														children: [
-															"Follow-up ",
-															lead.followUpStage !== void 0 ? lead.followUpStage + 1 : 1,
-															":"
-														]
+														children: (lead.followUpStage || 0) >= 7
+															? "Final Follow-up Completed"
+															: lead.followUpStage === 6
+																? "Final Follow-up:"
+																: [
+																	"Follow-up ",
+																	lead.followUpStage !== void 0 ? lead.followUpStage + 1 : 1,
+																	":"
+																]
 													}),
 													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 														type: "date",
@@ -7159,15 +7165,26 @@ if (isElectron) try {
 } catch (e) {
 	console.error("Failed to load ipcRenderer inside React app:", e);
 }
+var FOLLOW_UP_STAGE_META = {
+	1: { day: 0, activity: "Follow-up 1", action: "Today (Day 0)" },
+	2: { day: 1, activity: "Follow-up 2", action: "Reminder (Day 1)" },
+	3: { day: 3, activity: "Follow-up 3", action: "Alert (Day 3)" },
+	4: { day: 5, activity: "Follow-up 4", action: "Alert (Day 5)" },
+	5: { day: 7, activity: "Follow-up 5", action: "High priority (Day 7)" },
+	6: { day: 10, activity: "Follow-up 6", action: "Alert (Day 10)" },
+	7: { day: 14, activity: "Final Follow-up", action: "Critical alert (Day 14)" }
+};
 var FOLLOW_UP_RULES = {
 	5: {
 		label: "Very Hot Lead",
 		intervals: [
 			0,
+			1,
 			3,
-			6,
+			5,
+			7,
 			10,
-			15
+			14
 		],
 		conditions: "Quote asked, Budget ready, Decision maker, 7 days-nullil purchase chance"
 	},
@@ -7175,10 +7192,12 @@ var FOLLOW_UP_RULES = {
 		label: "Hot Lead",
 		intervals: [
 			0,
+			1,
 			3,
-			6,
+			5,
+			7,
 			10,
-			15
+			14
 		],
 		conditions: "Interest und, Budget discuss cheythu, Timeline 1 month-nullil"
 	},
@@ -7186,10 +7205,12 @@ var FOLLOW_UP_RULES = {
 		label: "Warm Lead",
 		intervals: [
 			0,
+			1,
 			3,
-			6,
+			5,
+			7,
 			10,
-			15
+			14
 		],
 		conditions: "Information mathram chodichu, Future plan und"
 	},
@@ -7197,10 +7218,12 @@ var FOLLOW_UP_RULES = {
 		label: "Cold Lead",
 		intervals: [
 			0,
+			1,
 			3,
-			6,
+			5,
+			7,
 			10,
-			15
+			14
 		],
 		conditions: "Reply slow, Budget unclear"
 	},
@@ -7208,10 +7231,12 @@ var FOLLOW_UP_RULES = {
 		label: "Very Cold Lead",
 		intervals: [
 			0,
+			1,
 			3,
-			6,
+			5,
+			7,
 			10,
-			15
+			14
 		],
 		conditions: "No response, Not interested now"
 	}
@@ -7812,7 +7837,7 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 			outcome: "Answered",
 			notes: "",
 			status: lead.status || "In Progress",
-			followUpDate: lead.followUpDate || defaultNextDate,
+			followUpDate: defaultNextDate || lead.followUpDate || "",
 			advanceStage: true
 		});
 		setIsActivityModalOpen(true);
@@ -7863,17 +7888,22 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 			date: (new Date()).toISOString().split("T")[0],
 			text: activityForm.notes || `Interaction recorded. Outcome: ${activityForm.outcome}`
 		};
+		const finalFollowUpDone = nextStage >= 7;
 		setLeads(leads.map((l) => {
 			if (l.id === activityLead.id) return {
 				...l,
 				status: activityForm.status,
 				followUpStage: nextStage,
-				followUpDate: activityForm.followUpDate,
+				followUpDate: finalFollowUpDone ? "" : activityForm.followUpDate,
 				history: [newEntry, ...l.history || []]
 			};
 			return l;
 		}));
-		syncLeadFollowUpTask(currentLeadData, activityForm.followUpDate, nextStage, activityForm.status);
+		if (finalFollowUpDone) {
+			setTasks((prev) => prev.map((t) => t.leadId === currentLeadData.id && t.status !== "Completed" ? { ...t, status: "Completed" } : t));
+		} else {
+			syncLeadFollowUpTask(currentLeadData, activityForm.followUpDate, nextStage, activityForm.status);
+		}
 		if (closeModal) {
 			setIsActivityModalOpen(false);
 			setActivityLead(null);
@@ -8786,25 +8816,51 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 			return updated ? nextLeads : prevLeads;
 		});
 	}, []);
+	// Automatically align active leads whose followUpDate is missing or stuck on startDate after advancing stage
+	(0, import_react.useEffect)(() => {
+		setLeads((prevLeads) => {
+			let changed = false;
+			const next = prevLeads.map((lead) => {
+				if (lead.status === "Dead Lead" || lead.status === "Fake Lead" || lead.status === "Closed") return lead;
+				const stage = lead.followUpStage || 0;
+				const start = lead.startDate || lead.date;
+				if (stage < 7 && start && (!lead.followUpDate || (stage >= 1 && lead.followUpDate === start))) {
+					const expectedDate = calculateNextFollowUp(start, lead.rating || 3, stage);
+					if (expectedDate && expectedDate !== lead.followUpDate) {
+						changed = true;
+						return { ...lead, followUpDate: expectedDate };
+					}
+				}
+				return lead;
+			});
+			return changed ? next : prevLeads;
+		});
+	}, []);
+	(0, import_react.useEffect)(() => {
+		runSmartOverdueScheduler(new Date());
+	}, [leads]);
 	const calculateNextFollowUp = (startDate, rating, stage) => {
 		const rules = FOLLOW_UP_RULES[rating]?.intervals;
-		if (!rules || stage >= rules.length) return "";
-		const date = new Date(startDate);
+		if (!rules || stage >= rules.length || !startDate) return "";
+		const clean = String(startDate).slice(0, 10);
+		const date = new Date(`${clean}T00:00:00`);
+		if (Number.isNaN(date.getTime())) return "";
 		date.setDate(date.getDate() + rules[stage]);
-		return date.toISOString().split("T")[0];
+		const y = date.getFullYear();
+		const m = String(date.getMonth() + 1).padStart(2, "0");
+		const d = String(date.getDate()).padStart(2, "0");
+		return `${y}-${m}-${d}`;
 	};
 	const advanceFollowUp = (lead) => {
 		const currentStage = lead.followUpStage !== void 0 ? lead.followUpStage : 0;
 		const sentStage = currentStage + 1;
 		const nextStage = sentStage + 1;
-		const gaps = { 1: 3, 2: 3, 3: 4, 4: 5 };
-		const gapDays = gaps[sentStage] || 5;
+		const nextMeta = FOLLOW_UP_STAGE_META[nextStage];
 
 		const today = new Date();
-		const todayStr = today.toISOString().split("T")[0];
-		const nextDateObj = new Date(today);
-		nextDateObj.setDate(nextDateObj.getDate() + gapDays);
-		const nextDateStr = nextDateObj.toISOString().split("T")[0];
+		const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+		const createdDate = lead.startDate || lead.date || todayStr;
+		const nextDateStr = sentStage < 7 ? calculateNextFollowUp(createdDate, lead.rating || 3, sentStage) : "";
 
 		setLeads(leads.map((l) => {
 			if (l.id === lead.id) {
@@ -8819,35 +8875,38 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 				});
 
 				const nextRecordExists = updatedSchedule.some(item => item.stage === nextStage || item.day_label === `Follow-up ${nextStage}`);
-				if (!nextRecordExists && sentStage < 5) {
+				if (!nextRecordExists && sentStage < 7) {
 					updatedSchedule.push({
 						id: `${l.id}-${nextStage}-${Date.now()}`,
 						stage: nextStage,
-						day_label: `Follow-up ${nextStage}`,
+						day_label: nextMeta ? `${nextMeta.activity} (Day ${nextMeta.day} - ${nextMeta.action})` : `Follow-up ${nextStage}`,
 						scheduled_date: nextDateStr,
 						status: "pending"
 					});
 				}
 
+				const sentMeta = FOLLOW_UP_STAGE_META[sentStage];
 				const entry = {
 					id: String(Date.now()),
 					type: "system",
 					date: todayStr,
-					title: "Follow-up Sent",
-					text: `Follow-up ${sentStage} sent. Follow-up ${nextStage} scheduled for ${nextDateStr} (${gapDays} days gap)`
+					title: sentMeta ? `${sentMeta.activity} Sent (${sentMeta.action})` : "Follow-up Sent",
+					text: sentStage < 7 && nextMeta
+						? `${sentMeta?.activity || `Follow-up ${sentStage}`} completed. ${nextMeta.activity} (${nextMeta.action}) scheduled for ${nextDateStr} (Day ${nextMeta.day}).`
+						: `Final Follow-up (Day 14 - Critical alert) completed.`
 				};
 
 				return {
 					...l,
 					followUpStage: sentStage,
-					followUpDate: sentStage < 5 ? nextDateStr : "",
+					followUpDate: sentStage < 7 ? nextDateStr : "",
 					followup_schedule: updatedSchedule,
 					history: [entry, ...history]
 				};
 			}
 			return l;
 		}));
-		if (sentStage < 5) {
+		if (sentStage < 7) {
 			syncLeadFollowUpTask(lead, nextDateStr, sentStage, lead.status);
 		} else {
 			setTasks((prev) => prev.map((t) => t.leadId === lead.id && t.status !== "Completed" ? { ...t, status: "Completed" } : t));
@@ -9147,7 +9206,9 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 		if (!dateStr) return null;
 		const today = /* @__PURE__ */ new Date();
 		today.setHours(0, 0, 0, 0);
-		const followUp = new Date(dateStr);
+		const clean = String(dateStr).slice(0, 10);
+		const followUp = new Date(`${clean}T00:00:00`);
+		if (Number.isNaN(followUp.getTime())) return null;
 		followUp.setHours(0, 0, 0, 0);
 		const diffTime = followUp - today;
 		const diffDays = Math.round(diffTime / (1e3 * 60 * 60 * 24));
@@ -9172,14 +9233,13 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 			border: "1px solid #93c5fd",
 			days: 1
 		};
-		if (diffDays <= 7) return {
-			label: `In ${diffDays} days`,
+		return {
+			label: `Upcoming (${diffDays}d)`,
 			color: "#5b21b6",
 			bg: "#ede9fe",
 			border: "1px solid #c4b5fd",
 			days: diffDays
 		};
-		return null;
 	};
 	const isArchived = (lead) => {
 		return lead.status === "Closed" || lead.status === "Dead Lead" || lead.status === "Fake Lead";
@@ -9231,6 +9291,61 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 		const status = getFollowUpStatus(lead.followUpDate);
 		return status && (status.label === "Due Today" || status.label === "Overdue");
 	}).sort((a, b) => new Date(a.followUpDate) - new Date(b.followUpDate));
+	const getLeadOwnerDisplayName = (lead) =>
+		lead?.owner_name ||
+		lead?.ownerName ||
+		lead?.assignedTo ||
+		allUsers?.find((u) => u.id === lead?.owner_id)?.name ||
+		"Unassigned";
+	const twoDaysOverdueLeads = activeLeads.filter((lead) => {
+		const status = getFollowUpStatus(lead.followUpDate);
+		return status && status.label === "Overdue" && status.days >= 2;
+	}).sort((a, b) => new Date(a.followUpDate) - new Date(b.followUpDate));
+	const twoDaysOverdueByUser = Object.entries(
+		twoDaysOverdueLeads.reduce((acc, lead) => {
+			const uName = getLeadOwnerDisplayName(lead);
+			acc[uName] = (acc[uName] || 0) + 1;
+			return acc;
+		}, {})
+	).sort((a, b) => b[1] - a[1]);
+	const handleReportOverdueToAdmin = (targetLeads) => {
+		const list = Array.isArray(targetLeads) ? targetLeads : [targetLeads];
+		if (list.length === 0) return;
+		const nowIso = new Date().toISOString();
+		const targetIds = new Set(list.map((l) => l.id));
+		setLeads((prev) =>
+			prev.map((lead) => {
+				if (!targetIds.has(lead.id)) return lead;
+				const fStatus = getFollowUpStatus(lead.followUpDate);
+				const daysText = fStatus?.days ? `${fStatus.days}d` : "2+d";
+				const entry = {
+					id: Date.now() + Math.floor(Math.random() * 1000),
+					date: nowIso.split("T")[0],
+					type: "Admin Report",
+					text: `Reported to Admin: Lead overdue by ${daysText} (Follow-up was ${lead.followUpDate || "N/A"}).`,
+					details: `Assigned: ${lead.ownerName || lead.assignedTo || currentUser?.name || "Staff"}`,
+				};
+				return {
+					...lead,
+					reportedToAdminAt: nowIso,
+					history: [entry, ...(lead.history || [])],
+				};
+			})
+		);
+		try {
+			const existing = JSON.parse(localStorage.getItem("nsdw_crm_admin_overdue_reports_v1") || "[]");
+			const newEntries = list.map((l) => ({
+				leadId: l.id,
+				leadName: l.name,
+				phone: l.phone,
+				ownerName: l.ownerName || l.assignedTo || currentUser?.name || "Staff",
+				followUpDate: l.followUpDate,
+				reportedAt: nowIso,
+			}));
+			localStorage.setItem("nsdw_crm_admin_overdue_reports_v1", JSON.stringify([...newEntries, ...existing].slice(0, 200)));
+		} catch {
+		}
+	};
 	const totalActiveCount = activeLeads.length;
 	const statusCounts = STATUSES.reduce((acc, curr) => {
 		acc[curr.value] = scopedLeads.filter((l) => l.status === curr.value).length;
@@ -9656,6 +9771,34 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_lucide_react.Users, { size: 20 }), "Active Leads"]
 				}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+					className: `nav-item ${activeTab === "2d-overdue" ? "active" : ""}`,
+					onClick: () => {
+						setActiveTab("2d-overdue");
+						setMobileMenuOpen(false);
+					},
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_lucide_react.AlertTriangle, {
+							size: 20,
+							style: {
+								color: twoDaysOverdueLeads.length > 0
+									? "#ef4444"
+									: reminderLeads.length > 0
+										? "#f59e0b"
+										: void 0
+							}
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Overdue Alerts" }),
+						reminderLeads.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "archive-badge-sidebar",
+							style: {
+								background: twoDaysOverdueLeads.length > 0 ? "#dc2626" : "#d97706",
+								color: "#fff"
+							},
+							children: reminderLeads.length
+						})
+					]
+				}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
 					className: `nav-item ${activeTab === "agenda" ? "active" : ""}`,
 					onClick: () => {
 						setActiveTab("agenda");
@@ -10044,6 +10187,7 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 					children: [
 						activeTab === "dashboard" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", { children: "CRM Dashboard 👋" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: "Track your sales pipeline, revenue forecasting, follow-ups, and daily reminder alerts." })] }),
 						activeTab === "leads" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", { children: "Active Leads CRM" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: "Manage, search, and drill down on potential active customers." })] }),
+						activeTab === "2d-overdue" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", { children: "Smart Overdue Alert System 🚨" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: "Automated 12-hour overdue monitoring, staff-wise escalation, and notification history." })] }),
 						activeTab === "agenda" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", { children: "Agenda Calendar" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: "View monthly schedule, lead follow-ups, tasks, and custom agenda events." })] }),
 						activeTab === "deals" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", { children: "Deals & Sales Pipeline 💼" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: "Manage opportunity stages, sales forecasting, win rates, and close deals." })] }),
 						activeTab === "contacts" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", { children: "CRM Contacts & Accounts 👥" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: "Maintain complete directory of clients, key decision-makers, and organizations." })] }),
@@ -10250,7 +10394,40 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 			}),
 				activeTab === "dashboard" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "dashboard-view-container",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					children: [
+						twoDaysOverdueLeads.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "glass-card",
+							style: {
+								marginBottom: "1rem",
+								padding: "0.9rem 1.2rem",
+								border: "1px solid rgba(220, 38, 38, 0.45)",
+								background: "rgba(220, 38, 38, 0.1)",
+								display: "flex",
+								flexWrap: "wrap",
+								alignItems: "center",
+								justifyContent: "space-between",
+								gap: "0.75rem"
+							},
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									style: { display: "flex", alignItems: "center", gap: "0.6rem", color: "#dc2626", fontWeight: 700, fontSize: "0.9rem" },
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_lucide_react.AlertTriangle, { size: 18 }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											children: `${twoDaysOverdueLeads.length} Lead(s) Overdue 2+ Days — Admin Alert (${twoDaysOverdueByUser.map(([u, c]) => `${u}: ${c}`).join(", ")})`
+										})
+									]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									className: "btn",
+									onClick: () => setActiveTab("2d-overdue"),
+									style: { background: "#dc2626", color: "#fff", padding: "0.45rem 0.9rem", fontSize: "0.8rem", fontWeight: 700 },
+									children: "Open 2+ Days Overdue Tab"
+								})
+							]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "stats-grid",
 						children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -10455,11 +10632,15 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 															color: "var(--text-muted)",
 															whiteSpace: "nowrap"
 														},
-														children: [
-															"Follow-up ",
-															lead.followUpStage !== void 0 ? lead.followUpStage + 1 : 1,
-															":"
-														]
+														children: (lead.followUpStage || 0) >= 7
+															? "Final Follow-up Completed"
+															: lead.followUpStage === 6
+																? "Final Follow-up:"
+																: [
+																	"Follow-up ",
+																	lead.followUpStage !== void 0 ? lead.followUpStage + 1 : 1,
+																	":"
+																]
 													}),
 													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 														type: "date",
@@ -11018,13 +11199,26 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 																alignItems: "center",
 																gap: "0.4rem"
 															},
-															children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("strong", {
+															children: (lead.followUpStage || 0) >= 7 ? (
+																/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																	style: {
+																		backgroundColor: "#dcfce7",
+																		color: "#166534",
+																		border: "1px solid #86efac",
+																		padding: "3px 8px",
+																		borderRadius: "6px",
+																		fontSize: "0.75rem",
+																		fontWeight: "700"
+																	},
+																	children: "✓ Final Follow-up Completed"
+																})
+															) : [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("strong", {
 																style: {
 																	color: "var(--text-muted)",
 																	fontSize: "0.8rem",
 																	whiteSpace: "nowrap"
 																},
-																children: [
+																children: lead.followUpStage === 6 ? "Final Follow-up:" : [
 																	"Follow-up ",
 																	lead.followUpStage !== void 0 ? lead.followUpStage + 1 : 1,
 																	":"
@@ -12329,6 +12523,71 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 					isAdmin: isCrmAdmin,
 					onSelectStaffFilter: (id) => setAdminStaffFilter(id),
 					mode: "telecalling"
+				}),
+				activeTab === "2d-overdue" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SmartOverdueMonitor, {
+					leads: scopedLeads,
+					allUsers,
+					isAdmin: isCrmAdmin,
+					onOpenLead: (id) => {
+						setSelectedLeadId(id);
+						setActiveTab("lead-details");
+					},
+					onCompleteFollowUp: ({ leadId, remarks, status, nextFollowUpDate, completedAtIso }) => {
+						const todayStr = completedAtIso.slice(0, 10);
+						const entry = {
+							id: String(Date.now()),
+							type: "call",
+							title: "Follow-up Completed",
+							date: todayStr,
+							text: `${remarks} (Completed at ${new Date(completedAtIso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })})`
+						};
+						setLeads((prev) =>
+							prev.map((l) => {
+								if (l.id !== leadId) return l;
+								const nextStage = Math.min(7, (l.followUpStage || 0) + 1);
+								return {
+									...l,
+									status,
+									followUpStage: nextStage,
+									followUpDate: nextFollowUpDate || "",
+									history: [entry, ...(l.history || [])]
+								};
+							})
+						);
+						setTasks((prev) =>
+							prev.map((t) =>
+								t.leadId === leadId && t.status !== "Completed"
+									? nextFollowUpDate
+										? { ...t, dueDate: nextFollowUpDate, status: "Pending" }
+										: { ...t, status: "Completed" }
+									: t
+							)
+						);
+					},
+					onReassignLead: (leadId, targetUser) => {
+						const todayStr = new Date().toISOString().slice(0, 10);
+						setLeads((prev) =>
+							prev.map((l) =>
+								l.id === leadId
+									? {
+										...l,
+										owner_id: targetUser.id,
+										owner_name: targetUser.name,
+										history: [
+											{
+												id: String(Date.now()),
+												type: "system",
+												date: todayStr,
+												title: "Lead Reassigned by Admin",
+												text: `Reassigned to ${targetUser.name} (${targetUser.role}) from Overdue Monitor.`
+											},
+											...(l.history || [])
+										]
+									}
+									: l
+							)
+						);
+					}
 				}),
 				activeTab === "analytics" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "analytics-view-container",
@@ -13872,33 +14131,16 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 									color: "#f87171",
 									border: "1px solid rgba(239, 68, 68, 0.3)",
 									cursor: "pointer",
-									fontSize: "0.8rem",
-									padding: "0.4rem 0.8rem",
 									display: "flex",
 									alignItems: "center",
-									gap: "0.4rem"
+									gap: "0.4rem",
+									fontSize: "0.78rem"
 								},
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_lucide_react.Trash2, { size: 14 }), " Clear All Records"]
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_lucide_react.Trash2, { size: 14 }), " Delete All"]
 							})]
 						})]
-					}), voices.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "empty-state",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_lucide_react.Mic, {
-							size: 48,
-							style: {
-								opacity: .2,
-								marginBottom: "1rem"
-							}
-						}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { children: "No Voice Recordings Found" }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							style: { marginTop: "0.5rem" },
-							children: "Click \"New Voice File\" above to upload and register pre-recorded voice files."
-						})
-						]
-					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: "table-container",
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						style: { overflowX: "auto" },
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", {
 							className: "modern-table voice-library-table",
 							style: { width: "100%" },
@@ -16059,11 +16301,15 @@ function App({ currentUser, allUsers = [], savedEstimations = [], onOpenEstimati
 											children: [
 												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 													style: { fontSize: "0.8rem", fontWeight: 600, color: "#334155", whiteSpace: "nowrap" },
-													children: [
-														"Follow-up ",
-														activityLead.followUpStage !== void 0 ? activityLead.followUpStage + 1 : 1,
-														":"
-													]
+													children: (activityLead.followUpStage || 0) >= 7
+														? "Final Follow-up Completed"
+														: activityLead.followUpStage === 6
+															? "Final Follow-up:"
+															: [
+																"Follow-up ",
+																activityLead.followUpStage !== void 0 ? activityLead.followUpStage + 1 : 1,
+																":"
+															]
 												}),
 												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 													type: "date",

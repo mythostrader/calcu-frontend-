@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Plus, Search, X, Trash2, Check } from 'lucide-react';
 import { appendAuditLog, saveErpState } from '../lib/erpStore';
 import type { ErpPurchaseExpense, ErpState } from '../lib/erpStore';
+import { NumericInput } from './NumericInput';
 
 const DEFAULT_EXPENSE_CATEGORIES = [
   'SALES STAFF REWARD',
@@ -554,7 +555,7 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
 
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Amount (₹) *</label>
-                <input
+                <NumericInput
                   type="number"
                   required
                   min="0.01"
@@ -613,7 +614,7 @@ export const ExpensesModule: React.FC<ExpensesModuleProps> = ({
                     <span>Paid</span>
                   </label>
                 </div>
-                <input
+                <NumericInput
                   type="number"
                   min="0"
                   step="any"

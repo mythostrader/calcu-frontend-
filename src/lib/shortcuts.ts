@@ -7,6 +7,7 @@ export type ShortcutActionId =
   | 'copyPriceText'
   | 'focusWidth'
   | 'focusHeight'
+  | 'swapDimensions'
   | 'focusQty'
   | 'panel1'
   | 'panel2'
@@ -46,6 +47,7 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   { id: 'copyPriceText', group: 'Calculator Actions', label: 'Copy Price Breakdown Text', defaultCombo: 'Alt+C' },
   { id: 'focusWidth', group: 'Calculator Actions', label: 'Focus Width (cm) Input', defaultCombo: 'Alt+W' },
   { id: 'focusHeight', group: 'Calculator Actions', label: 'Focus Height (cm) Input', defaultCombo: 'Alt+H' },
+  { id: 'swapDimensions', group: 'Calculator Actions', label: 'Swap Width ↔ Height (Ulta)', defaultCombo: 'Alt+X' },
   { id: 'focusQty', group: 'Calculator Actions', label: 'Focus Line Item Quantity', defaultCombo: 'Alt+Q' },
 
   // Panels & Partitions
@@ -63,7 +65,7 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   // Feature Toggles
   { id: 'toggleShutter', group: 'Feature Toggles', label: 'Toggle Shutter (W02 ↔ W02W)', defaultCombo: 'Alt+S' },
   { id: 'togglePattaKambi', group: 'Feature Toggles', label: 'Toggle Patta Kambi', defaultCombo: 'Alt+P' },
-  { id: 'toggleFertech', group: 'Feature Toggles', label: 'Toggle Fertech Poli Profile', defaultCombo: 'Alt+F' },
+  { id: 'toggleFertech', group: 'Feature Toggles', label: 'Toggle Custom Polipipe', defaultCombo: 'Alt+F' },
 
   // Navigation
   { id: 'navDashboard', group: 'Navigation', label: 'Go to ERP Dashboard', defaultCombo: 'Alt+D' },

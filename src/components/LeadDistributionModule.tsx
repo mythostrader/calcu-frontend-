@@ -40,6 +40,7 @@ import {
   type ErpUser,
 } from '../lib/erpStore';
 import { playNotificationChime } from '../lib/greetingUtils';
+import { NumericInput } from './NumericInput';
 
 const CRM_ALERT_STORAGE_KEY = 'NSDW_CRM_LEAD_ALERTS_V1';
 
@@ -476,6 +477,7 @@ export const LeadDistributionModule: React.FC<LeadDistributionModuleProps> = ({
           actions: [],
           startDate: todayIso,
           followUpDate: todayIso,
+          followUpStage: 0,
           notes: `Imported from ${lead.source}`,
           owner_id: recipientId,
           owner_name: recipientName,
@@ -2277,7 +2279,7 @@ export const LeadDistributionModule: React.FC<LeadDistributionModuleProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Amount (₹) *</label>
-                <input
+                <NumericInput
                   type="number"
                   min={1}
                   required

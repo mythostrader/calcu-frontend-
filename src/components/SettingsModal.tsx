@@ -45,7 +45,8 @@ import {
   isWhatsAppApiReady,
 } from '../lib/whatsappApi';
 import type { WhatsAppApiConfig } from '../lib/whatsappApi';
-import { MASTER_RATE_METADATA } from '../data/defaultPrices';
+import { MASTER_RATE_METADATA } from '../data/defaultPrices';import { NumericInput } from './NumericInput';
+
 import {
   W02_CATALOG,
   W02W_CATALOG,
@@ -658,7 +659,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               </span>
                             ) : (
                               <div className="flex items-center gap-1">
-                                <input
+                                <NumericInput
                                   type="number"
                                   step={meta.step || 1}
                                   min={meta.min !== undefined ? meta.min : 0}
@@ -790,7 +791,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     {isEditingRow ? (
                                       <div className="flex items-center justify-end gap-1">
                                         <span className="text-emerald-400 font-bold">₹</span>
-                                        <input
+                                        <NumericInput
                                           type="number"
                                           step="any"
                                           min={1}
@@ -1087,7 +1088,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 {isLocked ? (
                                   <span className="text-cyan-300">₹{effectivePrice.toLocaleString('en-IN')}</span>
                                 ) : (
-                                  <input
+                                  <NumericInput
                                     type="number"
                                     value={effectivePrice}
                                     onChange={(e) => updateProductPrice(overrideKey, parseFloat(e.target.value) || 0)}
@@ -1152,7 +1153,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   {isLocked ? (
                                     <span className="text-cyan-300">₹{effectivePrice.toLocaleString('en-IN')}</span>
                                   ) : (
-                                    <input
+                                    <NumericInput
                                       type="number"
                                       value={effectivePrice}
                                       onChange={(e) => updateProductPrice(overrideKey, parseFloat(e.target.value) || 0)}
@@ -1227,7 +1228,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ) : (
                       <div className="flex items-center gap-1.5 font-mono">
                         <span>₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           value={rates.shutterRate || rates.fertechPoliRate}
                           onChange={(e) => updateRate('shutterRate', parseFloat(e.target.value) || 0)}
@@ -1255,7 +1256,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ) : (
                       <div className="flex items-center gap-1.5 font-mono">
                         <span>₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           value={rates.grillXValue}
                           onChange={(e) => updateRate('grillXValue', parseFloat(e.target.value) || 0)}
@@ -1283,7 +1284,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ) : (
                       <div className="flex items-center gap-1.5 font-mono">
                         <span>₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           value={rates.defaultGrillRate}
                           onChange={(e) => updateRate('defaultGrillRate', parseFloat(e.target.value) || 0)}
@@ -1320,7 +1321,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ) : (
                           <div className="flex items-center gap-1.5 font-mono">
                             <span>₹</span>
-                            <input
+                            <NumericInput
                               type="number"
                               value={val}
                               onChange={(e) => updateRate(field.key, parseFloat(e.target.value) || 0)}
@@ -1350,7 +1351,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ) : (
                       <div className="flex items-center gap-1.5 font-mono">
                         <span>₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           value={rates.holeRate}
                           onChange={(e) => updateRate('holeRate', parseFloat(e.target.value) || 0)}
@@ -1378,7 +1379,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ) : (
                       <div className="flex items-center gap-1.5 font-mono">
                         <span>₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           value={rates.beedingRate}
                           onChange={(e) => updateRate('beedingRate', parseFloat(e.target.value) || 0)}
@@ -1406,7 +1407,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ) : (
                       <div className="flex items-center gap-1.5 font-mono">
                         <span>₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           value={rates.beeding12mmRate}
                           onChange={(e) => updateRate('beeding12mmRate', parseFloat(e.target.value) || 0)}
@@ -1451,7 +1452,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ) : (
                       <div className="flex items-center gap-1.5 font-mono">
                         <span>₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           value={rates.kgRate}
                           onChange={(e) => updateRate('kgRate', parseFloat(e.target.value) || 0)}
@@ -1478,7 +1479,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ) : (
                       <div className="flex items-center gap-1.5 font-mono">
                         <span>₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           value={rates.boxPieceRate}
                           onChange={(e) => updateRate('boxPieceRate', parseFloat(e.target.value) || 0)}
@@ -1518,7 +1519,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               {isLocked ? (
                                 <span className="text-white">₹{row.withoutSillRate}</span>
                               ) : (
-                                <input
+                                <NumericInput
                                   type="number"
                                   value={row.withoutSillRate}
                                   onChange={(e) =>
@@ -1536,7 +1537,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               {isLocked ? (
                                 <span className="text-white">₹{row.withSillRate}</span>
                               ) : (
-                                <input
+                                <NumericInput
                                   type="number"
                                   value={row.withSillRate}
                                   onChange={(e) =>
@@ -1602,7 +1603,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <span className="font-mono text-cyan-300 font-bold text-xs">{val} {acc.unit}</span>
                           ) : (
                             <div className="flex items-center gap-1 font-mono">
-                              <input
+                              <NumericInput
                                 type="number"
                                 value={val}
                                 onChange={(e) => updateAccessoryRate(acc.key as any, parseFloat(e.target.value) || 0)}
@@ -1641,7 +1642,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <span className="font-mono text-cyan-300 font-bold text-xs">₹{rate} / m</span>
                           ) : (
                             <div className="flex items-center gap-1 font-mono">
-                              <input
+                              <NumericInput
                                 type="number"
                                 value={rate}
                                 onChange={(e) => updatePipeRate(cat, parseFloat(e.target.value) || 0)}
@@ -1688,7 +1689,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                     <div className="flex items-center gap-1">
                       <span className="text-xs text-slate-400">₹</span>
-                      <input
+                      <NumericInput
                         type="number"
                         value={newHingeRate}
                         onChange={(e) => setNewHingeRate(parseFloat(e.target.value) || 0)}
@@ -1740,7 +1741,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <span className="font-mono text-cyan-300 font-bold text-xs">₹{h.xValue} / pc</span>
                           ) : (
                             <div className="flex items-center gap-1 font-mono">
-                              <input
+                              <NumericInput
                                 type="number"
                                 value={h.xValue}
                                 onChange={(e) => updateHingeRate(h.id, parseFloat(e.target.value) || 0)}

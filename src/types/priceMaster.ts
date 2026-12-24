@@ -208,6 +208,7 @@ export interface SavedSaleOrderRecord {
   client: string;
   phone: string;
   location: string;
+  salesRep?: string;
   orderDate: string;
   dueDate: string;
   paymentType: string;

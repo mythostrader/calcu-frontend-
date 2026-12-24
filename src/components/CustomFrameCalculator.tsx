@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { usePriceMaster } from '../context/PriceMasterContext';
-import type { SavedCustomProduct, SavedCustomProductConfig } from '../types/priceMaster';
+import type { SavedCustomProduct, SavedCustomProductConfig } from '../types/priceMaster';import { NumericInput } from './NumericInput';
+
 import {
   Scale,
   Ruler,
@@ -1444,10 +1445,11 @@ export function calculateSTA({
     const totalSubLegsLength = calculatedSubLegs.reduce((sum, item) => sum + item.totalLengthCm, 0);
     const totalLengthCm = horizontalLength + verticalLength + totalSubLegsLength;
     const totalLengthMetres = totalLengthCm / 100;
+    const totalLengths = totalLengthCm / 600;
 
-    // Determine rate: use explicit pipeRate if provided, otherwise look up in pipeRates
+    // Determine rate: use explicit pipeRate if provided, otherwise look up in pipeRates (per 6m Length)
     const xValue = pipeRate !== undefined ? pipeRate : (pipeRates[pipeCategory] ?? 0);
-    pipePrice = totalLengthMetres * xValue;
+    pipePrice = totalLengths * xValue;
 
     step8Pipe = {
       windowWidth: width,
@@ -2225,8 +2227,9 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
   const currentPipeSubLegsLength = pipeSubLegs.reduce((sum, s) => sum + (s.legs * s.lengthCm), 0);
   const currentPipeTotalLengthCm = currentPipeHorizontalLength + currentPipeVerticalLength + currentPipeSubLegsLength;
   const currentPipeTotalLengthMetres = currentPipeTotalLengthCm / 100;
+  const currentPipeTotalLengths = currentPipeTotalLengthCm / 600;
   const currentPipeXValue = pipeRate !== undefined ? pipeRate : (pipeRates[pipeCategory] ?? 0);
-  const currentPipePrice = currentPipeTotalLengthMetres * currentPipeXValue;
+  const currentPipePrice = currentPipeTotalLengths * currentPipeXValue;
 
   // STEP 11 Hole calculations:
   const effectiveHoleRungs = holeRungs !== undefined ? holeRungs : grillRungs;
@@ -3286,7 +3289,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded-lg border border-cyan-700/60 font-mono text-xs">
                   <span className="text-cyan-400 font-bold">W:</span>
-                  <input
+                  <NumericInput
                     type="number"
                     min={1}
                     value={nextMeasureWidth}
@@ -3296,7 +3299,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                   />
                   <span className="text-slate-500">×</span>
                   <span className="text-cyan-400 font-bold">H:</span>
-                  <input
+                  <NumericInput
                     type="number"
                     min={1}
                     value={nextMeasureHeight}
@@ -3376,7 +3379,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                   <label className="font-semibold text-slate-300">Outer Width (cm)</label>
                   <span className="font-mono text-cyan-400 font-bold">{width} cm</span>
                 </div>
-                <input
+                <NumericInput
                   type="number"
                   min="1"
                   step="1"
@@ -3406,7 +3409,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                   <label className="font-semibold text-slate-300">Outer Height (cm)</label>
                   <span className="font-mono text-cyan-400 font-bold">{height} cm</span>
                 </div>
-                <input
+                <NumericInput
                   type="number"
                   min="1"
                   step="1"
@@ -3553,7 +3556,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         <span className="text-xs text-slate-300 font-semibold">Box Member:</span>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <input
+                        <NumericInput
                           type="number"
                           min="1"
                           step="1"
@@ -3597,7 +3600,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                   <label className="font-semibold text-slate-300">Number of Grill Rungs</label>
                   <span className="font-mono text-cyan-400 font-bold">{grillRungs} Rungs</span>
                 </div>
-                <input
+                <NumericInput
                   type="number"
                   min="0"
                   step="1"
@@ -3633,7 +3636,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                     <span className="font-mono text-emerald-400 font-bold">{grillRungLength} cm</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <input
+                    <NumericInput
                       type="number"
                       min="1"
                       step="0.1"
@@ -3680,7 +3683,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                   </div>
                   <div className="flex items-center gap-1.5 mt-1.5">
                     <span className="text-xs font-bold text-slate-400 font-mono">₹</span>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       step="5"
@@ -3704,7 +3707,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                   </p>
                   <div className="flex items-center gap-1.5 mt-2">
                     <span className="text-xs font-bold text-slate-400 font-mono">₹</span>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       step="1"
@@ -3782,7 +3785,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         <div className="flex items-center gap-2">
                           <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded-lg border border-slate-700">
                             <span className="text-[10px] text-slate-400 font-mono">Rungs:</span>
-                            <input
+                            <NumericInput
                               type="number"
                               min="1"
                               step="1"
@@ -3794,7 +3797,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                           <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded-lg border border-slate-700">
                             <span className="text-[10px] text-slate-400 font-mono">Length:</span>
-                            <input
+                            <NumericInput
                               type="number"
                               min="1"
                               step="0.1"
@@ -3890,7 +3893,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="flex items-center gap-1 bg-fuchsia-950/80 px-2 py-1 rounded-lg border border-fuchsia-700/60 shadow-inner">
                         <span className="text-fuchsia-300 font-bold">W:</span>
-                        <input
+                        <NumericInput
                           type="number"
                           step="0.01"
                           min="1"
@@ -3909,7 +3912,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                       <div className="flex items-center gap-1 bg-fuchsia-950/80 px-2 py-1 rounded-lg border border-fuchsia-700/60 shadow-inner">
                         <span className="text-fuchsia-300 font-bold">H:</span>
-                        <input
+                        <NumericInput
                           type="number"
                           step="0.01"
                           min="1"
@@ -3978,7 +3981,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                   <div className="space-y-1.5 bg-slate-950/60 p-3 rounded-xl border border-slate-800">
                     <label className="text-xs font-semibold text-slate-300 block">Horizontal Legs</label>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       step="1"
@@ -3993,7 +3996,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                   <div className="space-y-1.5 bg-slate-950/60 p-3 rounded-xl border border-slate-800">
                     <label className="text-xs font-semibold text-slate-300 block">Vertical Legs</label>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       step="1"
@@ -4010,7 +4013,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                     <label className="text-xs font-semibold text-slate-300 block">Shutter Rate (X Value)</label>
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs font-bold text-slate-400 font-mono">₹</span>
-                      <input
+                      <NumericInput
                         type="number"
                         min="0"
                         step="10"
@@ -4166,7 +4169,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                             <div className="flex items-center gap-2">
                               <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded-lg border border-slate-700">
                                 <span className="text-[10px] text-slate-400 font-mono">Legs:</span>
-                                <input
+                                <NumericInput
                                   type="number"
                                   min="0"
                                   step="1"
@@ -4178,7 +4181,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                               <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded-lg border border-slate-700">
                                 <span className="text-[10px] text-slate-400 font-mono">Length:</span>
-                                <input
+                                <NumericInput
                                   type="number"
                                   min="1"
                                   step="0.01"
@@ -4294,7 +4297,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       <span className="text-slate-400">Net Beeding:</span>
                       <div className="flex items-center gap-1 bg-teal-950/80 px-2 py-1 rounded-lg border border-teal-700/60 shadow-inner">
                         <span className="text-teal-300 font-bold">W:</span>
-                        <input
+                        <NumericInput
                           type="number"
                           step="0.01"
                           min="1"
@@ -4313,7 +4316,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                       <div className="flex items-center gap-1 bg-teal-950/80 px-2 py-1 rounded-lg border border-teal-700/60 shadow-inner">
                         <span className="text-teal-300 font-bold">H:</span>
-                        <input
+                        <NumericInput
                           type="number"
                           step="0.01"
                           min="1"
@@ -4356,7 +4359,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         {beedingHorizontalLegs} × {currentBeedingWidth.toFixed(2)} cm
                       </span>
                     </label>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       step="1"
@@ -4377,7 +4380,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         {beedingVerticalLegs} × {currentBeedingHeight.toFixed(2)} cm
                       </span>
                     </label>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       step="1"
@@ -4396,7 +4399,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       <span>Beeding Rate (X)</span>
                       <span className="text-[10px] text-teal-400 font-mono">₹/600cm</span>
                     </label>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       step="1"
@@ -4522,7 +4525,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                             <div className="flex items-center gap-2">
                               <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded-lg border border-slate-700">
                                 <span className="text-[10px] text-slate-400 font-mono">Legs:</span>
-                                <input
+                                <NumericInput
                                   type="number"
                                   min="0"
                                   step="1"
@@ -4534,7 +4537,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                               <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded-lg border border-slate-700">
                                 <span className="text-[10px] text-slate-400 font-mono">Length:</span>
-                                <input
+                                <NumericInput
                                   type="number"
                                   min="1"
                                   step="0.01"
@@ -4662,7 +4665,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         {screwHorizontalLegs} × {currentShutterWidth.toFixed(2)} cm
                       </span>
                     </label>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       step="1"
@@ -4683,7 +4686,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         {screwVerticalLegs} × {currentShutterHeight.toFixed(2)} cm
                       </span>
                     </label>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       step="1"
@@ -4704,7 +4707,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         Standard 10
                       </span>
                     </label>
-                    <input
+                    <NumericInput
                       type="number"
                       min="1"
                       step="1"
@@ -4747,7 +4750,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                     </label>
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs font-bold text-slate-400 font-mono">₹</span>
-                      <input
+                      <NumericInput
                         type="number"
                         min="0"
                         step="0.5"
@@ -4898,7 +4901,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                             <div className="flex items-center gap-2.5">
                               <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded-lg border border-slate-700">
                                 <span className="text-[10px] text-slate-400 font-mono">Legs:</span>
-                                <input
+                                <NumericInput
                                   type="number"
                                   min="0"
                                   step="1"
@@ -4910,7 +4913,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                               <div className="flex items-center gap-1 bg-slate-900 px-2 py-1 rounded-lg border border-slate-700">
                                 <span className="text-[10px] text-slate-400 font-mono">Length:</span>
-                                <input
+                                <NumericInput
                                   type="number"
                                   min="1"
                                   step="0.01"
@@ -5002,7 +5005,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       {/* Editable Width Input */}
                       <div className="flex items-center gap-1 bg-violet-950/80 px-2 py-1 rounded-lg border border-violet-700/60 shadow-inner">
                         <span className="text-violet-300 font-bold">W:</span>
-                        <input
+                        <NumericInput
                           type="number"
                           step="0.01"
                           min="1"
@@ -5022,7 +5025,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       {/* Editable Height Input */}
                       <div className="flex items-center gap-1 bg-violet-950/80 px-2 py-1 rounded-lg border border-violet-700/60 shadow-inner">
                         <span className="text-violet-300 font-bold">H:</span>
-                        <input
+                        <NumericInput
                           type="number"
                           step="0.01"
                           min="1"
@@ -5075,7 +5078,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       value={effective12mmBoxCount}
@@ -5120,7 +5123,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         {beeding12mmHorizontalLegs} × {current12mmWidth.toFixed(2)} cm
                       </span>
                     </div>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       value={beeding12mmHorizontalLegs}
@@ -5139,7 +5142,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         {beeding12mmVerticalLegs} × {current12mmHeight.toFixed(2)} cm
                       </span>
                     </div>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       value={beeding12mmVerticalLegs}
@@ -5170,7 +5173,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                   <div className="flex flex-wrap items-center gap-3">
                     <div className="relative w-44">
                       <span className="absolute left-3 top-2.5 text-xs text-slate-500 font-mono">₹</span>
-                      <input
+                      <NumericInput
                         type="number"
                         min="0"
                         value={beeding12mmXValue}
@@ -5296,7 +5299,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                             <div className="flex items-center gap-3">
                               <div className="flex items-center gap-1.5">
                                 <span className="text-slate-400">Legs:</span>
-                                <input
+                                <NumericInput
                                   type="number"
                                   min="0"
                                   value={sub.legs}
@@ -5311,7 +5314,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                               <div className="flex items-center gap-1.5">
                                 <span className="text-slate-400">Length:</span>
-                                <input
+                                <NumericInput
                                   type="number"
                                   min="0"
                                   step="0.01"
@@ -5363,7 +5366,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                   <span>STEP 8: Window Pipe Calculation</span>
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-rose-950 text-rose-300 border border-rose-800">
-                  (Total Length Metres) × Rate/m
+                  (Total Length cm ÷ 600) × Rate
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -5396,7 +5399,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       {/* Editable Width Input */}
                       <div className="flex items-center gap-1 bg-rose-950/80 px-2 py-1 rounded-lg border border-rose-700/60 shadow-inner">
                         <span className="text-rose-300 font-bold">W:</span>
-                        <input
+                        <NumericInput
                           type="number"
                           step="0.01"
                           min="1"
@@ -5416,7 +5419,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       {/* Editable Height Input */}
                       <div className="flex items-center gap-1 bg-rose-950/80 px-2 py-1 rounded-lg border border-rose-700/60 shadow-inner">
                         <span className="text-rose-300 font-bold">H:</span>
-                        <input
+                        <NumericInput
                           type="number"
                           step="0.01"
                           min="1"
@@ -5477,7 +5480,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                     >
                       {Object.keys(pipeRates).map((cat) => (
                         <option key={cat} value={cat}>
-                          {cat} {pipeRates[cat] > 0 ? `(₹${pipeRates[cat]}/m)` : ''}
+                          {cat} {pipeRates[cat] > 0 ? `(₹${pipeRates[cat]}/Length)` : ''}
                         </option>
                       ))}
                     </select>
@@ -5485,16 +5488,16 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                   <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
                     <div className="flex justify-between items-center text-xs">
-                      <label className="font-semibold text-slate-200">Pipe Rate (₹ / Metre)</label>
-                      <span className="text-xs font-mono font-bold text-rose-300">₹{currentPipeXValue} / m</span>
+                      <label className="font-semibold text-slate-200">Pipe Rate (₹ / Length · 6m)</label>
+                      <span className="text-xs font-mono font-bold text-rose-300">₹{currentPipeXValue} / Length</span>
                     </div>
                     <div className="relative">
                       <span className="absolute left-3 top-2 text-xs text-slate-500 font-mono">₹</span>
-                      <input
+                      <NumericInput
                         type="number"
                         min="0"
                         step="0.1"
-                        value={pipeRate}
+                        value={pipeRate === 0 ? '' : pipeRate}
                         onChange={(e) => {
                           const val = Math.max(0, parseFloat(e.target.value) || 0);
                           setPipeRate(val);
@@ -5505,7 +5508,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       />
                     </div>
                     <div className="text-[11px] text-rose-300/90 font-mono font-semibold">
-                      = {currentPipeTotalLengthMetres.toFixed(3)} m × ₹{currentPipeXValue} = ₹{currentPipePrice.toFixed(2)}
+                      = {currentPipeTotalLengthCm.toFixed(2)} cm ÷ 600 = {currentPipeTotalLengths.toFixed(4)} Length × ₹{currentPipeXValue} = ₹{currentPipePrice.toFixed(2)}
                     </div>
                   </div>
                 </div>
@@ -5519,7 +5522,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         {pipeHorizontalCount} × {currentPipeWidth.toFixed(2)} cm
                       </span>
                     </div>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       value={pipeHorizontalCount}
@@ -5538,7 +5541,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         {pipeVerticalCount} × {currentPipeHeight.toFixed(2)} cm
                       </span>
                     </div>
-                    <input
+                    <NumericInput
                       type="number"
                       min="0"
                       value={pipeVerticalCount}
@@ -5662,7 +5665,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                             <div className="flex items-center gap-3">
                               <div className="flex items-center gap-1.5">
                                 <span className="text-slate-400">Pipes:</span>
-                                <input
+                                <NumericInput
                                   type="number"
                                   min="0"
                                   value={sub.legs}
@@ -5677,7 +5680,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                               <div className="flex items-center gap-1.5">
                                 <span className="text-slate-400">Length:</span>
-                                <input
+                                <NumericInput
                                   type="number"
                                   min="0"
                                   step="0.01"
@@ -5795,7 +5798,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         <label className="text-slate-300 font-medium">Hook Quantity (pcs)</label>
                         <span className="font-mono text-amber-400 font-bold">{hookQty} pcs</span>
                       </div>
-                      <input
+                      <NumericInput
                         type="number"
                         min="0"
                         step="1"
@@ -5813,7 +5816,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       </div>
                       <div className="relative">
                         <span className="absolute left-3 top-2 text-xs text-slate-500 font-mono">₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           min="0"
                           step="0.5"
@@ -5840,7 +5843,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         <label className="text-slate-300 font-medium">Stopper Quantity (pcs)</label>
                         <span className="font-mono text-amber-400 font-bold">{stopperQty} pcs</span>
                       </div>
-                      <input
+                      <NumericInput
                         type="number"
                         min="0"
                         step="1"
@@ -5858,7 +5861,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       </div>
                       <div className="relative">
                         <span className="absolute left-3 top-2 text-xs text-slate-500 font-mono">₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           min="0"
                           step="0.5"
@@ -5885,7 +5888,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         <label className="text-slate-300 font-medium">Handle Quantity (pcs)</label>
                         <span className="font-mono text-amber-400 font-bold">{handleQty} pcs</span>
                       </div>
-                      <input
+                      <NumericInput
                         type="number"
                         min="0"
                         step="1"
@@ -5903,7 +5906,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       </div>
                       <div className="relative">
                         <span className="absolute left-3 top-2 text-xs text-slate-500 font-mono">₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           min="0"
                           step="1"
@@ -5930,7 +5933,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         <label className="text-slate-300 font-medium">Lock Quantity (pcs)</label>
                         <span className="font-mono text-amber-400 font-bold">{lockQty} pcs</span>
                       </div>
-                      <input
+                      <NumericInput
                         type="number"
                         min="0"
                         step="1"
@@ -5948,7 +5951,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       </div>
                       <div className="relative">
                         <span className="absolute left-3 top-2 text-xs text-slate-500 font-mono">₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           min="0"
                           step="1"
@@ -5975,7 +5978,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         <label className="text-slate-300 font-medium">Tower Bolt Quantity (pcs)</label>
                         <span className="font-mono text-amber-400 font-bold">{towerBoltQty} pcs</span>
                       </div>
-                      <input
+                      <NumericInput
                         type="number"
                         min="0"
                         step="1"
@@ -5993,7 +5996,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       </div>
                       <div className="relative">
                         <span className="absolute left-3 top-2 text-xs text-slate-500 font-mono">₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           min="0"
                           step="1"
@@ -6088,7 +6091,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                           {/* Quantity */}
                           <div className="flex items-center gap-1.5">
                             <span className="text-slate-400">Qty:</span>
-                            <input
+                            <NumericInput
                               type="number"
                               min="0"
                               step="1"
@@ -6106,7 +6109,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                           <div className="flex items-center gap-1.5">
                             <span className="text-slate-400">Rate:</span>
                             <span className="text-slate-500 font-mono">₹</span>
-                            <input
+                            <NumericInput
                               type="number"
                               min="0"
                               step="0.5"
@@ -6198,7 +6201,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         <label className="text-slate-300 font-medium">Holes Count</label>
                         <span className="font-mono text-teal-400 font-bold">{numberOfHoles} holes</span>
                       </div>
-                      <input
+                      <NumericInput
                         type="number"
                         min="0"
                         step="1"
@@ -6232,7 +6235,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                         <label className="text-slate-300 font-medium">Rungs Count</label>
                         <span className="font-mono text-teal-400 font-bold">{effectiveHoleRungs} rungs</span>
                       </div>
-                      <input
+                      <NumericInput
                         type="number"
                         min="0"
                         step="1"
@@ -6263,7 +6266,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       </div>
                       <div className="relative">
                         <span className="absolute left-3 top-2 text-xs text-slate-500 font-mono">₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           min="0"
                           step="0.5"
@@ -6346,7 +6349,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       </div>
                       <div className="relative">
                         <span className="absolute left-3 top-2 text-xs text-slate-500 font-mono">₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           min="0"
                           step="50"
@@ -6464,7 +6467,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       </span>
                     </div>
 
-                    <input
+                    <NumericInput
                       type="number"
                       min={0}
                       step="any"
@@ -6520,7 +6523,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
                       </span>
                     </div>
 
-                    <input
+                    <NumericInput
                       type="number"
                       min={1}
                       step={1}
@@ -6556,7 +6559,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-mono text-sm">₹</span>
-                      <input
+                      <NumericInput
                         type="number"
                         min={0}
                         step="any"
@@ -7166,7 +7169,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="relative w-28">
-                        <input
+                        <NumericInput
                           type="number"
                           min={0}
                           max={99}
@@ -7237,7 +7240,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
                       <div className="sm:col-span-3 relative flex items-center">
                         <span className="absolute left-2.5 text-xs font-mono font-bold text-emerald-400">₹</span>
-                        <input
+                        <NumericInput
                           type="number"
                           step="any"
                           min={0}

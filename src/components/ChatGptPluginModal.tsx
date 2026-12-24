@@ -33,6 +33,7 @@ import {
   type QuoteStyleFormat,
 } from '../lib/openaiPlugin';
 import { calculateCommercialTotals } from '../lib/calculator';
+import { NumericInput } from './NumericInput';
 
 interface ChatGptPluginModalProps {
   isOpen: boolean;
@@ -537,7 +538,7 @@ print(quote)`;
                 </div>
                 <div>
                   <label className="block text-[11px] text-slate-400 font-semibold mb-1">Width (cm)</label>
-                  <input
+                  <NumericInput
                     type="number"
                     min={1}
                     value={itemWidth}
@@ -547,7 +548,7 @@ print(quote)`;
                 </div>
                 <div>
                   <label className="block text-[11px] text-slate-400 font-semibold mb-1">Height (cm)</label>
-                  <input
+                  <NumericInput
                     type="number"
                     min={1}
                     value={itemHeight}
@@ -557,7 +558,7 @@ print(quote)`;
                 </div>
                 <div>
                   <label className="block text-[11px] text-slate-400 font-semibold mb-1">Price (₹)</label>
-                  <input
+                  <NumericInput
                     type="number"
                     min={0}
                     value={itemPrice}

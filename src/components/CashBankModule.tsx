@@ -28,6 +28,7 @@ import type {
   ErpState,
 } from '../lib/erpStore';
 import type { SavedSaleOrderRecord } from '../types/priceMaster';
+import { NumericInput } from './NumericInput';
 
 interface CashBankModuleProps {
   erpState: ErpState;
@@ -1365,7 +1366,7 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                 </label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-500">₹</span>
-                  <input
+                  <NumericInput
                     type="number"
                     required
                     min="0.01"
@@ -1464,7 +1465,7 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
               </div>
               <div>
                 <label className="block font-bold text-slate-600 mb-1">Opening Balance</label>
-                <input
+                <NumericInput
                   type="number"
                   step="any"
                   value={bankForm.openingBalance}
@@ -1767,7 +1768,7 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                   <label className="block text-xs font-semibold text-slate-500 mb-1.5">
                     Amount (₹) <span className="text-rose-500">*</span>
                   </label>
-                  <input
+                  <NumericInput
                     type="number"
                     required
                     min="0.01"

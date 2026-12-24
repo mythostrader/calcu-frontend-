@@ -14,6 +14,7 @@ import {
 import { usePriceMaster } from '../context/PriceMasterContext';
 import { computeOrderBasePrice, getActiveUser, loadErpState, saveErpState } from '../lib/erpStore';
 import type { SavedSaleOrderRecord, SaleOrderPaymentEntry } from '../types/priceMaster';
+import { NumericInput } from './NumericInput';
 
 interface SavedSaleOrdersTabProps {
   activeSaleOrderId: string | null;
@@ -377,11 +378,10 @@ export const SavedSaleOrdersTab: React.FC<SavedSaleOrdersTabProps> = ({
                         grandTotal > 0 ? ((grandTotal - baseTotal) / grandTotal) * 100 : 0;
                       return (
                         <span
-                          className={`px-2.5 py-1.5 rounded-[8px] text-[11px] font-extrabold border font-mono ${
-                            marginPct >= 0
+                          className={`px-2.5 py-1.5 rounded-[8px] text-[11px] font-extrabold border font-mono ${marginPct >= 0
                               ? 'bg-teal-50 text-teal-700 border-teal-200'
                               : 'bg-rose-50 text-rose-700 border-rose-200'
-                          }`}
+                            }`}
                           title={`Base Cost: ₹${fmtINR(baseTotal)} · Margin: ₹${fmtINR(grandTotal - baseTotal)}`}
                         >
                           {marginPct.toFixed(1)}% Margin
@@ -528,7 +528,7 @@ export const SavedSaleOrdersTab: React.FC<SavedSaleOrdersTabProps> = ({
                         Record Delivery / Balance Payment (Bal: ₹{fmtINR(ord.balanceDue)})
                       </div>
                       <div className="grid grid-cols-2 gap-2">
-                        <input
+                        <NumericInput
                           type="number"
                           min={0}
                           max={Math.max(0, Number(ord.balanceDue) || 0)}
@@ -719,19 +719,19 @@ export const SavedSaleOrdersTab: React.FC<SavedSaleOrdersTabProps> = ({
                         ord.advanceVerificationStatus === 'verified' ||
                         (ord.paymentHistory || []).some((p) => p.verificationStatus === 'verified')
                       )) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (window.confirm(`Delete Sale Order "${ord.orderNo} ${ord.client}"?`)) {
-                            deleteSaleOrderFromDb(ord.id);
-                          }
-                        }}
-                        className="inline-flex items-center justify-center rounded-[10px] py-2.5 px-3.5 bg-[#fff0f1] hover:bg-rose-100 text-[#dc3545] border border-[#ffd5da] cursor-pointer transition-colors"
-                        title="Delete Sale Order"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Delete Sale Order "${ord.orderNo} ${ord.client}"?`)) {
+                              deleteSaleOrderFromDb(ord.id);
+                            }
+                          }}
+                          className="inline-flex items-center justify-center rounded-[10px] py-2.5 px-3.5 bg-[#fff0f1] hover:bg-rose-100 text-[#dc3545] border border-[#ffd5da] cursor-pointer transition-colors"
+                          title="Delete Sale Order"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                   </div>
                 </div>
               </article>

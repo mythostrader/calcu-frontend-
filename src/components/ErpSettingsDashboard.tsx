@@ -72,6 +72,7 @@ import {
   saveEstimationThemePreferences,
 } from '../lib/estimationThemes';
 import type { EstimationThemePreferences } from '../lib/estimationThemes';
+import { NumericInput } from './NumericInput';
 
 interface ErpSettingsDashboardProps {
   erpState: ErpState;
@@ -1350,7 +1351,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                     </div>
                     <div>
                       <label className="block font-bold text-slate-700 mb-1">Quote Validity (Days)</label>
-                      <input
+                      <NumericInput
                         type="number"
                         value={draftSettings.transaction.defaultQuoteValidityDays}
                         onChange={(e) =>
@@ -1410,7 +1411,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">Default Invoice Due Days</label>
-                    <input
+                    <NumericInput
                       type="number"
                       value={draftSettings.transaction.invoiceDueDays}
                       onChange={(e) =>
@@ -1439,7 +1440,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                   </div>
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">Start No.</label>
-                    <input
+                    <NumericInput
                       type="number"
                       value={draftSettings.transaction.estimationStartNo}
                       onChange={(e) =>
@@ -1874,7 +1875,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                       </div>
                       <div>
                         <label className="block font-bold text-slate-700 mb-1">Page Margin (mm)</label>
-                        <input
+                        <NumericInput
                           type="number"
                           min={4}
                           max={20}
@@ -1990,7 +1991,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
               />
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Default Credit Limit (₹)</label>
-                <input
+                <NumericInput
                   type="number"
                   value={draftSettings.party.defaultCreditLimit}
                   onChange={(e) =>
@@ -2104,7 +2105,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                     <label className="block font-bold text-slate-700 mb-1">
                       Default Window Height (cm)
                     </label>
-                    <input
+                    <NumericInput
                       type="number"
                       value={draftSettings.item.defaultWindowHeightCm}
                       onChange={(e) =>
@@ -2143,7 +2144,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                   </div>
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">Cash Opening Balance (₹)</label>
-                    <input
+                    <NumericInput
                       type="number"
                       value={draftSettings.accounting.cashOpeningBalance}
                       onChange={(e) =>
@@ -2186,7 +2187,7 @@ export const ErpSettingsDashboard: React.FC<ErpSettingsDashboardProps> = ({
                       placeholder="IFSC Code"
                       className="px-3 py-2 rounded-lg border border-slate-300 font-mono"
                     />
-                    <input
+                    <NumericInput
                       type="number"
                       value={newBankBal}
                       onChange={(e) => setNewBankBal(e.target.value)}

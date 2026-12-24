@@ -60,7 +60,12 @@ import {
   loadErpState,
   saveErpState,
 } from '../lib/erpStore';
-import { cleanAccessoryDisplayName, formatAccessoriesNote } from './Nmf01EstimationTab';
+import {
+  cleanAccessoryDisplayName,
+  formatAccessoriesNote,
+  loadCustomTermsPresets,
+} from './Nmf01EstimationTab';
+import { NumericInput } from './NumericInput';
 
 export interface SaleOrderDraft {
   orderNo: string;
@@ -69,6 +74,7 @@ export interface SaleOrderDraft {
   client: string;
   phone: string;
   location: string;
+  salesRep?: string;
   orderDate: string;
   dueDate: string;
   paymentType: string;
@@ -148,19 +154,44 @@ export function createEmptySaleOrderRow(overrides?: Partial<SavedSaleOrderItem>)
   };
 }
 
+function formatEstimationTermsArray(items: string[]): string {
+  return items
+    .map((item) => {
+      const parts = String(item)
+        .split(/\r?\n/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (parts.length >= 2 && !parts[0].includes(':') && parts[0].length <= 40) {
+        return `${parts[0]}: ${parts.slice(1).join(' ')}`;
+      }
+      return parts.join(' ');
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
 export function createDefaultSaleOrderDraft(existingOrders: SavedSaleOrderRecord[] = []): SaleOrderDraft {
   const today = new Date().toISOString().slice(0, 10);
+  const activeUserName = getActiveUser(loadErpState()).name || '';
+  const estPresets = loadCustomTermsPresets();
+  const defaultTitle = estPresets['T01 - Terms & Conditions']
+    ? 'T01 - Terms & Conditions'
+    : Object.keys(estPresets)[0] || 'T01 - Terms & Conditions';
+  const defaultDesc = estPresets[defaultTitle]
+    ? formatEstimationTermsArray(estPresets[defaultTitle])
+    : DEFAULT_SALE_ORDER_TERMS;
   return {
     orderNo: getNextSaleOrderNumber(existingOrders),
     client: '',
     phone: '',
     location: '',
+    salesRep: activeUserName,
     orderDate: today,
     dueDate: addDaysIso(today, 15),
     paymentType: 'Cash',
     advancePaid: 0,
-    termsTitle: 'T01 - Terms & Conditions',
-    termsDescription: DEFAULT_SALE_ORDER_TERMS,
+    termsTitle: defaultTitle,
+    termsDescription: defaultDesc,
     discountPct: 0,
     discountAmt: 0,
     roundOff: true,
@@ -201,9 +232,22 @@ export function estimationRecordToSaleOrderDraft(
 
   const termsText =
     est.termsItems && est.termsItems.length > 0
-      ? est.termsItems.join('\n')
+      ? est.termsItems
+          .map((item) => {
+            const parts = String(item)
+              .split(/\r?\n/)
+              .map((p) => p.trim())
+              .filter(Boolean);
+            if (parts.length >= 2 && !parts[0].includes(':') && parts[0].length <= 40) {
+              return `${parts[0]}: ${parts.slice(1).join(' ')}`;
+            }
+            return parts.join(' ');
+          })
+          .filter(Boolean)
+          .join('\n')
       : DEFAULT_SALE_ORDER_TERMS;
 
+  const activeUserName = getActiveUser(loadErpState()).name || '';
   return {
     orderNo: getNextSaleOrderNumber(existingOrders),
     sourceEstId: est.id,
@@ -211,11 +255,12 @@ export function estimationRecordToSaleOrderDraft(
     client: est.client || '',
     phone: est.phone || '',
     location: est.location || '',
+    salesRep: est.sales || activeUserName,
     orderDate: today,
     dueDate: addDaysIso(today, 15),
     paymentType: 'Cash',
     advancePaid: 0,
-    termsTitle: 'Sale Order',
+    termsTitle: est.termsTitle || 'T01 - Terms & Conditions',
     termsDescription: termsText,
     discountPct: Number(est.discount) || 0,
     discountAmt: Number(est.discountAmount) || 0,
@@ -236,6 +281,7 @@ export function savedSaleOrderToDraft(rec: SavedSaleOrderRecord): SaleOrderDraft
     client: rec.client,
     phone: rec.phone,
     location: rec.location,
+    salesRep: rec.salesRep || rec.owner_name || '',
     orderDate: rec.orderDate,
     dueDate: rec.dueDate,
     paymentType: rec.paymentType || 'Cash',
@@ -673,6 +719,7 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
       client: draft.client.trim() || 'Walk-in Client',
       phone: draft.phone.trim(),
       location: draft.location.trim(),
+      salesRep: (draft.salesRep || '').trim() || currentUser.name || '',
       orderDate: draft.orderDate,
       dueDate: draft.dueDate,
       paymentType: draft.paymentType || 'Cash',
@@ -992,6 +1039,19 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                 }`}
               />
             </div>
+
+            <div className="w-full sm:w-44">
+              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                Sales Representative
+              </label>
+              <input
+                type="text"
+                value={draft.salesRep || ''}
+                onChange={(e) => updateField('salesRep', e.target.value)}
+                placeholder="Sales Rep Name"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#172b4d] focus:outline-none focus:border-[#1685ed]"
+              />
+            </div>
           </div>
 
           <div className="flex flex-col gap-2 min-w-[220px]">
@@ -1112,7 +1172,7 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                       )}
                     </td>
                     <td className="border border-slate-200 px-1.5 py-1.5">
-                      <input
+                      <NumericInput
                         type="number"
                         min={0}
                         step="any"
@@ -1132,7 +1192,7 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                       />
                     </td>
                     <td className="border border-slate-200 px-1.5 py-1.5">
-                      <input
+                      <NumericInput
                         type="number"
                         min={0}
                         step="any"
@@ -1152,7 +1212,7 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                       />
                     </td>
                     <td className="border border-slate-200 px-2 py-1.5">
-                      <input
+                      <NumericInput
                         type="number"
                         min={0}
                         value={row.qty}
@@ -1174,7 +1234,7 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                       </select>
                     </td>
                     <td className="border border-slate-200 px-2 py-1.5">
-                      <input
+                      <NumericInput
                         type="number"
                         min={0}
                         step="any"
@@ -1184,7 +1244,7 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                       />
                     </td>
                     <td className="border border-slate-200 px-1.5 py-1.5">
-                      <input
+                      <NumericInput
                         type="number"
                         min={0}
                         max={100}
@@ -1200,7 +1260,7 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                       />
                     </td>
                     <td className="border border-slate-200 px-1.5 py-1.5">
-                      <input
+                      <NumericInput
                         type="number"
                         min={0}
                         step="any"
@@ -1334,16 +1394,58 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
 
         {/* Bottom 3-Column Section (Matching Vyapar Sale Order Layout) */}
         <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 bg-[#f5f7fa]">
-          {/* Left: Terms & Conditions */}
+          {/* Left: Terms & Conditions (Connected to Estimation Presets) */}
           <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-sm">
-            <h3 className="text-sm font-bold text-[#172b4d] m-0">Terms & Conditions</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#172b4d] m-0">Terms & Conditions</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  const presets = loadCustomTermsPresets();
+                  const key = presets[draft.termsTitle]
+                    ? draft.termsTitle
+                    : presets['T01 - Terms & Conditions']
+                      ? 'T01 - Terms & Conditions'
+                      : Object.keys(presets)[0];
+                  if (key && presets[key]) {
+                    onChangeDraft({
+                      ...draft,
+                      termsTitle: key,
+                      termsDescription: formatEstimationTermsArray(presets[key]),
+                    });
+                    showToast(`Synced Terms & Conditions from Estimation (${key})`);
+                  }
+                }}
+                className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold transition-colors"
+                title="Sync Terms & Conditions from Estimation presets"
+              >
+                Sync Estimation T&amp;C
+              </button>
+            </div>
             <div>
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">Title</label>
+              <label className="block text-[10px] font-bold text-slate-500 mb-1">Title (Estimation Presets)</label>
               <select
                 value={draft.termsTitle}
-                onChange={(e) => updateField('termsTitle', e.target.value)}
+                onChange={(e) => {
+                  const nextTitle = e.target.value;
+                  const presets = loadCustomTermsPresets();
+                  if (presets[nextTitle]) {
+                    onChangeDraft({
+                      ...draft,
+                      termsTitle: nextTitle,
+                      termsDescription: formatEstimationTermsArray(presets[nextTitle]),
+                    });
+                  } else {
+                    updateField('termsTitle', nextTitle);
+                  }
+                }}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#172b4d] focus:outline-none focus:border-[#1685ed]"
               >
+                {Object.keys(loadCustomTermsPresets()).map((presetTitle) => (
+                  <option key={presetTitle} value={presetTitle}>
+                    {presetTitle}
+                  </option>
+                ))}
                 <option value="Sale Order">Sale Order</option>
                 <option value="Standard Delivery Terms">Standard Delivery Terms</option>
                 <option value="Custom Fabrication Order">Custom Fabrication Order</option>
@@ -1464,7 +1566,7 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                       <span>Paid</span>
                     </label>
                   </div>
-                  <input
+                  <NumericInput
                     type="number"
                     min={isVerifiedLocked ? verifiedFloor : 0}
                     max={totals.grandTotal}
@@ -1515,7 +1617,7 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                         </button>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <input
+                        <NumericInput
                           type="number"
                           min="0"
                           max={totals.balanceDue}
@@ -1669,7 +1771,7 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                 <span className="text-xs font-semibold text-slate-600">Discount</span>
                 <div className="flex items-center gap-1.5">
                   <div className="relative w-20">
-                    <input
+                    <NumericInput
                       type="number"
                       min={0}
                       max={100}
@@ -1690,7 +1792,7 @@ export const SaleOrderTab: React.FC<SaleOrderTabProps> = ({
                   </div>
                   <span className="text-slate-400">-</span>
                   <div className="relative w-24">
-                    <input
+                    <NumericInput
                       type="number"
                       min={0}
                       step="any"
@@ -2265,6 +2367,7 @@ export const SaleOrderBillMarkup: React.FC<{
             </div>
           )}
           {draft.location && <div style={{ color: pdfTheme.mutedText }}>Site: {draft.location}</div>}
+          {draft.salesRep && <div style={{ color: pdfTheme.mutedText }}>Sales Rep: {draft.salesRep}</div>}
         </div>
         <div className="text-right">
           <div className="text-[10px] font-bold uppercase" style={{ color: pdfTheme.mutedText }}>
@@ -2464,12 +2567,29 @@ export const SaleOrderBillMarkup: React.FC<{
             {draft.termsTitle || 'T01 - Terms & Conditions'}
           </div>
           {(() => {
-            const rawLines = (draft.termsDescription || DEFAULT_SALE_ORDER_TERMS)
+            const splitLines = (draft.termsDescription || DEFAULT_SALE_ORDER_TERMS)
               .split(/\r?\n/)
               .map((l) => l.trim())
               .filter(Boolean)
               .filter((l) => !/^description$/i.test(l) && !/^quotation company t&c\*?$/i.test(l))
               .map((l) => l.replace(/^\d+[\.\)]\s*/, '').replace(/^[-•]\s*/, ''));
+            const rawLines: string[] = [];
+            for (let idx = 0; idx < splitLines.length; idx++) {
+              const cur = splitLines[idx];
+              const next = splitLines[idx + 1];
+              if (
+                next &&
+                !cur.includes(':') &&
+                cur.length <= 38 &&
+                !/[.!?]$/.test(cur) &&
+                (next.length > cur.length || /[.!?]$/.test(next))
+              ) {
+                rawLines.push(`${cur}: ${next}`);
+                idx += 1;
+              } else {
+                rawLines.push(cur);
+              }
+            }
             return (
               <ol
                 className="list-decimal pl-4 space-y-1 text-[10.5px] leading-snug m-0"

@@ -148,7 +148,7 @@ export function buildFullQuotationPrompt(input: FullQuoteInput): string {
         extras.push(g.label);
       }
     }
-    if (item.fertechPoliEnabled) extras.push(`Fertech Poli (${item.fertechPoliShutters || 1} Shutter)`);
+    if (item.fertechPoliEnabled) extras.push(`Custom Polipipe (${item.fertechPoliShutters || 1} Shutter)`);
     if (item.breakdown?.pattaKambiEnabled && item.breakdown?.pattaKambiCost) {
       extras.push(`Patta Kambi (+₹${item.breakdown.pattaKambiCost.amount})`);
     }

@@ -149,6 +149,12 @@ export interface ItemConfigInput {
   fertechPoliConfig?: FertechPoliConfig;
   pattaKambiEnabled?: boolean;
   pattaKambiXValue?: number;
+  patta?: {
+    totalCm: number;
+    xValue: number;
+    qty: number;
+    amount: number;
+  };
   accessories: AccessoriesSelection;
   quantity: number;
   priceIncreasePercentage?: number;
@@ -236,6 +242,12 @@ export interface QuotationLineItem {
   fertechPoliConfig?: FertechPoliConfig;
   pattaKambiEnabled?: boolean;
   pattaKambiXValue?: number;
+  patta?: {
+    totalCm: number;
+    xValue: number;
+    qty: number;
+    amount: number;
+  };
   accessories: AccessoriesSelection;
   quantity: number;
   priceIncreasePercentage?: number;
