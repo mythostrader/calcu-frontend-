@@ -1,3 +1,4 @@
+import { ThemeToggle } from './components/ThemeToggle';
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { Header } from './components/Header';
 import { MetadataForm } from './components/MetadataForm';
@@ -1036,7 +1037,7 @@ function MainCalculatorApp() {
                 type="button"
                 onClick={() => setFullScreenSubTab('standard_catalog')}
                 className={`rounded-t-lg px-4 py-2 border-t border-l border-r -mb-px flex items-center gap-2 text-xs font-bold transition-colors ${fullScreenSubTab === 'standard_catalog'
-                  ? 'bg-slate-950 border-slate-700 text-cyan-300 shadow-xs'
+                  ? 'bg-white border-slate-300 text-cyan-700 shadow-xs'
                   : 'bg-slate-200/70 border-transparent text-slate-600 hover:bg-white/70 hover:text-slate-900'
                   }`}
               >
@@ -1049,7 +1050,7 @@ function MainCalculatorApp() {
                 type="button"
                 onClick={() => setFullScreenSubTab('custom_mode')}
                 className={`rounded-t-lg px-4 py-2 border-t border-l border-r -mb-px flex items-center gap-2 text-xs font-bold transition-colors ${fullScreenSubTab === 'custom_mode'
-                  ? 'bg-slate-950 border-slate-700 text-indigo-300 shadow-xs'
+                  ? 'bg-white border-slate-300 text-indigo-700 shadow-xs'
                   : 'bg-slate-200/70 border-transparent text-slate-600 hover:bg-white/70 hover:text-slate-900'
                   }`}
               >
@@ -1062,7 +1063,7 @@ function MainCalculatorApp() {
                 type="button"
                 onClick={() => setFullScreenSubTab('saved_products')}
                 className={`rounded-t-lg px-4 py-2 border-t border-l border-r -mb-px flex items-center gap-2 text-xs font-bold transition-colors ${fullScreenSubTab === 'saved_products'
-                  ? 'bg-slate-950 border-slate-700 text-amber-300 shadow-xs'
+                  ? 'bg-white border-slate-300 text-amber-700 shadow-xs'
                   : 'bg-slate-200/70 border-transparent text-slate-600 hover:bg-white/70 hover:text-slate-900'
                   }`}
               >
@@ -1112,6 +1113,7 @@ function MainCalculatorApp() {
 
             {/* Right: Calculator, Settings, and Close (×) Buttons */}
             <div className="flex items-center gap-2 pb-1.5">
+              <ThemeToggle />
               <button
                 type="button"
                 onClick={() =>
@@ -1159,7 +1161,7 @@ function MainCalculatorApp() {
 
           {/* Full-Width Edge-to-Edge Content Area */}
           {fullScreenSubTab === 'standard_catalog' ? (
-            <div className="flex-1 w-full bg-slate-950 text-slate-100 px-3 sm:px-6 py-4">
+            <div className="light-pages flex-1 w-full bg-slate-950 text-slate-100 px-3 sm:px-6 py-4">
               <ConfigurationForm
                 onAddItem={handleAddItem}
                 editingItem={editingItem}
@@ -1167,7 +1169,7 @@ function MainCalculatorApp() {
               />
             </div>
           ) : fullScreenSubTab === 'custom_mode' ? (
-            <div className="flex-1 w-full bg-slate-950 text-slate-100 px-3 sm:px-6 py-4">
+            <div className="light-pages flex-1 w-full bg-slate-950 text-slate-100 px-3 sm:px-6 py-4">
               <CustomFrameCalculator
                 pendingProductLoad={pendingCustomProductLoad}
                 onClearPendingLoad={() => setPendingCustomProductLoad(null)}
@@ -1179,7 +1181,7 @@ function MainCalculatorApp() {
               />
             </div>
           ) : fullScreenSubTab === 'saved_products' ? (
-            <div className="flex-1 w-full bg-slate-950 text-slate-100 px-3 sm:px-6 py-4">
+            <div className="light-pages flex-1 w-full bg-slate-950 text-slate-100 px-3 sm:px-6 py-4">
               <SavedProductsTab
                 onOpenProduct={(product, newSize) => {
                   setPendingCustomProductLoad({ product, newSize, nonce: Date.now() });
@@ -1360,7 +1362,7 @@ function MainCalculatorApp() {
           />
 
           {/* Main Container */}
-          <main className="no-print max-w-7xl mx-auto px-3 sm:px-6 py-6 pb-24 md:pb-8">
+          <main className="keep-colors no-print max-w-7xl mx-auto px-3 sm:px-6 py-6 pb-24 md:pb-8">
             {/* Top-Level Mode Selector Tabs */}
             <div className="flex flex-wrap items-center justify-between gap-3 mb-6 bg-slate-900/80 p-2 rounded-2xl border border-slate-800 shadow-xl">
               <div className="flex flex-wrap items-center gap-2">
@@ -1602,7 +1604,7 @@ function MainCalculatorApp() {
                     (o) => o.sourceEstId === rec.id || (rec.estNo && o.sourceEstNo === rec.estNo)
                   );
                   if (existingOrd) {
-                    setSaleOrderDraft(saleOrderRecordToDraft(existingOrd));
+                    setSaleOrderDraft(savedSaleOrderToDraft(existingOrd));
                     setActiveSaleOrderId(existingOrd.id);
                     setActiveMode('sale_order');
                     window.scrollTo({ top: 0, behavior: 'smooth' });

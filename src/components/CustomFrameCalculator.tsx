@@ -3361,7 +3361,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
         <div className="lg:col-span-7 space-y-6">
 
           {/* STEP 1: Dimensions & Frame Selection */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-5">
+          <div className="tint-blue rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <span className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
                 <Ruler className="h-4 w-4 text-cyan-400" />
@@ -3488,7 +3488,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
           </div>
 
           {/* STEP 2: Box + Covering Section */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
+          <div className="tint-emerald rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <span className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
                 <Box className="h-4 w-4 text-indigo-400" />
@@ -3582,7 +3582,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
           </div>
 
           {/* STEP 3: Window Grill & C-Value Section */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
+          <div className="tint-violet rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <span className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
                 <Grid className="h-4 w-4 text-emerald-400" />
@@ -3844,7 +3844,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
           </div>
 
           {/* STEP 4: Shutter Profile Calculation with ADDITIONAL SUB LEGS */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
+          <div className="tint-amber rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-fuchsia-300 uppercase tracking-wider flex items-center gap-1.5">
@@ -4226,7 +4226,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
           {/* ============================================================== */}
           {/* STEP 5: WINDOW BEEDING CALCULATION                             */}
           {/* ============================================================== */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-teal-500/30 shadow-xl space-y-4">
+          <div className="tint-rose rounded-2xl bg-slate-900/90 p-5 border border-teal-500/30 shadow-xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-950 text-teal-400 border border-teal-800">
@@ -4580,7 +4580,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
           </div>
 
           {/* STEP 6: Screws Calculation with ADDITIONAL SUB LEGS */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
+          <div className="tint-cyan rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20">
@@ -4956,7 +4956,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
           </div>
 
           {/* STEP 7: 12mm Beeding Calculation with ADDITIONAL SUB LEGS */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
+          <div className="tint-blue rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
@@ -5358,7 +5358,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
           </div>
 
           {/* STEP 8: Pipe Calculation with ADDITIONAL SUB LEGS */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
+          <div className="tint-emerald rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
@@ -5724,7 +5724,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
           </div>
 
           {/* STEP 9: Hardware Calculation (Hook, Stopper, Handle, Lock, Tower Bolt) */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
+          <div className="tint-violet rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
@@ -6018,7 +6018,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
           </div>
 
           {/* STEP 10: Hinges Calculation */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
+          <div className="tint-amber rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
@@ -6151,7 +6151,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
           </div>
 
           {/* STEP 11: Hole Calculation */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
+          <div className="tint-rose rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
@@ -6291,7 +6291,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
           </div>
 
           {/* STEP 12: Labour Calculation */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
+          <div className="tint-cyan rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
@@ -6414,7 +6414,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
           </div>
 
           {/* STEP 13: PATTA CALCULATION */}
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
+          <div className="tint-blue rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <Ruler className="h-4 w-4 text-lime-400" />
@@ -6599,7 +6599,7 @@ export const CustomFrameCalculator: React.FC<CustomFrameCalculatorProps> = ({
 
         {/* Right Column: Step-by-Step Calculation Engine & Live Price Summary (5 Cols) */}
         <div className="lg:col-span-5 space-y-6">
-          <div className="rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-5">
+          <div className="tint-emerald rounded-2xl bg-slate-900/90 p-5 border border-slate-800 shadow-xl space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <span className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
                 <Sparkles className="h-4 w-4 text-emerald-400" />

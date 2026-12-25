@@ -1,0 +1,40 @@
+.au { min-height: 100vh; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 16px; background: #232323; font-family: Inter, system-ui, sans-serif; color: #111827; }
+.au *, .au *::before, .au *::after { box-sizing: border-box; }
+.au-shell { width: 100%; max-width: 1040px; min-height: 640px; display: grid; grid-template-columns: 1.35fr 1fr; gap: 8px; padding: 8px; background: #fff; border-radius: 34px; }
+.au-side { display: flex; flex-direction: column; justify-content: space-between; gap: 32px; padding: 40px; border-radius: 28px; color: #fff;
+  background: radial-gradient(circle at 35% 28%, #86c5ff 0, transparent 42%), radial-gradient(circle at 75% 55%, #52d2ff 0, transparent 48%), radial-gradient(circle at 15% 90%, #5ab8ff 0, transparent 40%), linear-gradient(150deg, #1c2ea8, #3f8ee0 55%, #1d1a8c); }
+.au-brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; }
+.au-brand img { width: 34px; height: 34px; object-fit: contain; background: #fff; border-radius: 9px; padding: 3px; }
+.au-badge { display: inline-block; padding: 9px 16px; border-radius: 999px; background: rgb(255 255 255 / 0.18); font-size: 14px; }
+.au-side h2 { margin: 16px 0 8px; font-size: 42px; line-height: 1.1; font-weight: 600; color: #fff; }
+.au-side p { margin: 0 0 32px; font-size: 16px; opacity: 0.9; }
+.au-side ol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.au-side li { min-height: 128px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 14px; border-radius: 16px; background: rgb(255 255 255 / 0.18); font-size: 13px; line-height: 1.35; }
+.au-side li span { width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid rgb(255 255 255 / 0.55); border-radius: 50%; font-size: 12px; }
+.au-side li.au-on { background: #fff; color: #111827; }
+.au-side li.au-on span { background: #1c45d6; border-color: #1c45d6; color: #fff; }
+.au-main { display: flex; flex-direction: column; justify-content: center; gap: 16px; width: 100%; max-width: 360px; margin: 0 auto; padding: 32px 8px; }
+.au-main h1 { margin: 0 0 8px; text-align: center; font-size: 32px; font-weight: 500; color: #111827; }
+.au-main form { display: flex; flex-direction: column; gap: 16px; }
+.au-main p { margin: 0; font-size: 13px; color: #4b5563; text-align: center; }
+.au-field { display: flex; flex-direction: column; gap: 8px; font-size: 13px; font-weight: 600; }
+.au-field div { display: flex; align-items: center; background: #f6f7f8; border: 1px solid #f0f1f3; border-radius: 12px; }
+.au-field div:focus-within { border-color: #1c45d6; }
+.au-field input { flex: 1; min-width: 0; padding: 14px 16px; border: 0; outline: 0; background: transparent; font: inherit; font-weight: 400; color: #111827; }
+.au-field div button { padding: 0 14px; border: 0; background: none; color: #6b7280; font-size: 12px; cursor: pointer; }
+.au-field small { font-weight: 400; color: #6b7280; }
+.au-primary, .au-secondary { width: 100%; padding: 15px; border-radius: 12px; font: inherit; font-weight: 600; cursor: pointer; }
+.au-primary { border: 0; background: #1c45d6; color: #fff; }
+.au-primary:disabled { opacity: 0.55; cursor: wait; }
+.au-secondary { border: 1px solid #e5e7eb; background: #fff; color: #111827; }
+.au-link { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: #1c45d6; cursor: pointer; }
+.au-or { display: flex; align-items: center; gap: 16px; font-size: 13px; color: #6b7280; }
+.au-or::before, .au-or::after { content: ''; flex: 1; height: 1px; background: #eceef0; }
+.au-error { padding: 10px; border-radius: 10px; background: #fef2f2; color: #b42318 !important; font-weight: 600; }
+@media (max-width: 820px) {
+  .au-shell { grid-template-columns: 1fr; min-height: 0; border-radius: 24px; }
+  .au-side { padding: 24px; border-radius: 18px; }
+  .au-side h2 { font-size: 28px; }
+  .au-side p { margin-bottom: 0; }
+  .au-side ol { display: none; }
+}

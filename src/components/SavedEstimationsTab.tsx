@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { toggleTheme, useTheme } from '../lib/theme';
+import React, { useMemo, useState } from 'react';
 import {
   Database,
   Search,
@@ -47,22 +48,7 @@ export const SavedEstimationsTab: React.FC<SavedEstimationsTabProps> = ({
   const [dateTo, setDateTo] = useState('');
   const [amountFilter, setAmountFilter] = useState<'all' | 'under50k' | '50k_150k' | 'above150k'>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'amount_desc' | 'amount_asc' | 'client_asc' | 'est_desc'>('newest');
-  const [themeMode, setThemeMode] = useState<'light' | 'dark'>(() => {
-    try {
-      return localStorage.getItem('NSDW_APP_THEME_V1') === 'dark' ? 'dark' : 'light';
-    } catch {
-      return 'light';
-    }
-  });
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', themeMode);
-    try {
-      localStorage.setItem('NSDW_APP_THEME_V1', themeMode);
-    } catch {
-      // ignore
-    }
-  }, [themeMode]);
+  const themeMode = useTheme();
 
   const uniqueClients = useMemo(() => {
     const set = new Set<string>();
@@ -249,7 +235,7 @@ export const SavedEstimationsTab: React.FC<SavedEstimationsTabProps> = ({
             {/* Light / Dark Theme Switcher */}
             <button
               type="button"
-              onClick={() => setThemeMode((m) => (m === 'light' ? 'dark' : 'light'))}
+              onClick={toggleTheme}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[9px] text-xs font-bold transition-colors"
               style={{
                 background: 'var(--surface-secondary)',

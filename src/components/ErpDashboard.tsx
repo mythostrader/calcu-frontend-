@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { UsersPanelContext } from '../server/usersPanel';
+import { ThemeToggle } from './ThemeToggle';
 import {
   Home,
   Users,
@@ -50,6 +52,7 @@ import {
   Briefcase,
   Pencil,
   Truck,
+  UserCog,
 } from 'lucide-react';
 import { FreelancerMonitoringModule } from './FreelancerMonitoringModule';
 import { loadFreelancerStore } from '../lib/freelancerStore';
@@ -122,7 +125,8 @@ export type ErpSidebarSection =
   | 'backup'
   | 'other_products'
   | 'utilities'
-  | 'plans';
+  | 'plans'
+  | 'server_users';
 
 export type ErpReportType =
   | 'sale_report'
@@ -750,6 +754,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
   const activeFirm = getActiveFirm(erpState);
   const activeUser = getActiveUser(erpState);
   const isAdmin = isAdminUser(activeUser);
+  const usersPanel = useContext(UsersPanelContext);
   const isOwnerOrAdmin = isOwnerOrAdminUser(activeUser);
 
   // Immediately guard Admin-only sections & financial reports if role switches to Sales or Owner
@@ -2519,6 +2524,9 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
     adminOnly?: boolean;
   }> = [
     { id: 'home', label: 'Home', icon: Home },
+    ...(isAdmin && usersPanel
+      ? [{ id: 'server_users' as const, label: 'Users & Subscriptions', icon: UserCog }]
+      : []),
     {
       id: 'crm',
       label: 'CRM',
@@ -3463,6 +3471,8 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
             </div>
 
             {/* Notifications */}
+            <ThemeToggle />
+
             <div className="relative">
               <button
                 type="button"
@@ -3560,12 +3570,6 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     </div>
                   )}
 
-                  {isAdmin && (
-                    <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
-                      <strong>License:</strong> {license.daysRemaining} day(s) remaining (Expires{' '}
-                      {license.expiryDateStr})
-                    </div>
-                  )}
                   {kpis.totalReceivable > 0 && (
                     <div className="p-2 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-900">
                       <strong>Pending Receivables:</strong> ₹{fmtINR(kpis.totalReceivable)} across sale orders.
@@ -4251,22 +4255,6 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                     <span className="text-xs font-extrabold text-slate-900">Notifications</span>
                     <Bell className="h-3.5 w-3.5 text-slate-400" />
                   </div>
-                  {isAdmin && (
-                    <div
-                      className={`p-2.5 rounded-lg border text-[11px] ${
-                        license.isExpired || license.isExpiringSoon
-                          ? 'bg-amber-50 border-amber-200 text-amber-900'
-                          : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                      }`}
-                    >
-                      <div className="font-bold flex items-center gap-1">
-                        <AlertTriangle className="h-3.5 w-3.5" /> Software License
-                      </div>
-                      <div className="mt-0.5">
-                        {license.daysRemaining} day(s) remaining • Valid till {license.expiryDateStr}
-                      </div>
-                    </div>
-                  )}
                   <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-700">
                     <div className="font-bold text-slate-900">Last Backup</div>
                     <div>
@@ -4427,6 +4415,8 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
           )}
 
           {/* ---------------- CRM (LEAD PRO) ---------------- */}
+          {section === 'server_users' && isAdmin && usersPanel}
+
           {section === 'crm' && (
             <CrmModule
               activeUser={activeUser}
@@ -8355,7 +8345,7 @@ export const ErpDashboard: React.FC<ErpDashboardProps> = ({
                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
                   <div className="text-slate-500">Days Remaining</div>
                   <div className="font-mono font-bold text-emerald-700 mt-0.5">
-                    {license.daysRemaining} day(s)
+                    Unlimited
                   </div>
                 </div>
               </div>

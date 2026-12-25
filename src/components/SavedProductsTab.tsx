@@ -197,7 +197,7 @@ export const SavedProductsTab: React.FC<SavedProductsTabProps> = ({
                 return (
                   <div
                     key={product.id}
-                    className="rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-amber-500/60 shadow-xl p-4 flex flex-col justify-between gap-3.5 transition-all"
+                    className="tint-violet rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-amber-500/60 shadow-xl p-4 flex flex-col justify-between gap-3.5 transition-all"
                   >
                     {/* Card Top: Product Name, Section & Actions */}
                     <div className="space-y-2.5">
@@ -424,7 +424,7 @@ export const SavedProductsTab: React.FC<SavedProductsTabProps> = ({
         </div>
       ) : (
         /* Separate Product Price History View */
-        <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 sm:p-5 space-y-3">
+        <div className="tint-amber rounded-2xl bg-slate-900/90 border border-slate-800 p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-sm font-bold text-white flex items-center gap-2">
               <History className="h-4 w-4 text-cyan-400" />
